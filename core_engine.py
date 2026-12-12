@@ -1264,3 +1264,51 @@ def sync_active_on_exit() -> None:
 
 
 atexit.register(sync_active_on_exit)
+
+
+def send_live_heartbeat(
+    session_id: str,
+    upserts: List[dict],
+    deleted_ids: List[int],
+    last_scan_at: float = 0.0,
+    full_replace: bool = False,
+) -> dict:
+    """Отправляет 10-сек heartbeat + дельту сканов на Render-сервер для InverScan Control."""
+    cfg = load_config()
+    upload_url = str(cfg.get("cloud_upload_url") or "").strip()
+    if not upload_url:
+        return {"status": "offline"}
+    base_url = upload_url.rsplit("/api/", 1)[0]
+    url = f"{base_url}/api/live/sync"
+
+    sess, items = get_session(session_id)
+    total_qty = sum(float(it.get("quantity") or 0.0) for it in items)
+    unk_rows = sum(1 for it in items if not it.get("is_known"))
+
+    payload = {
+        "session_id": session_id,
+        "branch": sess.get("branch") or "",
+        "target_dept": sess.get("target_dept") or "Все отделы",
+        "zone": sess.get("zone") or "ZAL",
+        "loc_prefix": sess.get("loc_prefix") or "",
+        "shelf": sess.get("shelf") or "",
+        "employee": sess.get("employee") or "",
+        "total_qty": total_qty,
+        "total_rows": len(items),
+        "unknown_rows": unk_rows,
+        "last_scan_at": float(last_scan_at or 0.0),
+        "upserts": upserts,
+        "deleted_ids": deleted_ids,
+        "full_replace": bool(full_replace),
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Upload-Secret": str(cfg.get("upload_secret") or ""),
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return json.loads(resp.read().decode("utf-8"))

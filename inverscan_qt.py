@@ -2,6 +2,7 @@ import atexit
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -66,7 +67,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 DEPARTMENTS = [
     "FMCG",
@@ -1602,6 +1603,12 @@ class InverScanWindow(QMainWindow):
         self.taken_letters_map: Dict[str, str] = {}
         self._workers: List[QThread] = []
         self._sync_in_progress: bool = False
+        self._live_sync_in_progress: bool = False
+        self._remote_locked: bool = False
+        self._force_uploading: bool = False
+        self._last_scan_ts: float = 0.0
+        self._synced_session_id: Optional[str] = None
+        self._synced_item_sigs: Dict[int, Tuple[float, str, str]] = {}
         self._exiting_synced: bool = False
 
         self._build_ui()
@@ -1617,6 +1624,7 @@ class InverScanWindow(QMainWindow):
         self._sync_timer.setTimerType(Qt.TimerType.CoarseTimer)
         self._sync_timer.setInterval(10_000)
         self._sync_timer.timeout.connect(lambda: self._run_silent_sync(timeout_version=8))
+        self._sync_timer.timeout.connect(self._run_live_heartbeat)
         self._dark_mode = bool(core_engine.load_ui_prefs().get("dark_mode", False))
         self._apply_theme(self._dark_mode)
         self._sync_timer.start()
@@ -2116,6 +2124,97 @@ class InverScanWindow(QMainWindow):
 
         self._start_worker(core_engine.sync_from_bot, _done, _err, timeout_version=timeout_version)
 
+    def _set_remote_locked(self, locked: bool) -> None:
+        self._remote_locked = bool(locked)
+        self.inp_barcode.setEnabled(not locked)
+        self.inp_article.setEnabled(not locked)
+        if locked:
+            self._show_alert("🔒 Сеанс временно заблокирован старшим аудитором (InverScan Control).", "danger", auto_hide_ms=0)
+            self._set_scan_status("🔒 Сеанс заблокирован старшим аудитором", "#B91C1C")
+        else:
+            if self.alert_frame.isVisible() and "заблокирован" in self.lbl_alert.text():
+                self.alert_frame.setVisible(False)
+            self._set_scan_status("Готов к сканированию")
+            if self.current_session and self.stack.currentWidget() == self.page_session:
+                self.inp_barcode.setFocus()
+
+    def _run_forced_upload(self) -> None:
+        if not self.current_session or self._force_uploading:
+            return
+        self._force_uploading = True
+        sid = self.current_session["session_id"]
+
+        def _ok(_res: dict) -> None:
+            self._force_uploading = False
+            self._set_scan_status("✅ Сеанс автоматически загружен в бот (по команде контроля)", "#15803D")
+
+        def _err(_e: str) -> None:
+            self._force_uploading = False
+
+        self._start_worker(core_engine.finish_session, _ok, _err, sid)
+
+    def _run_live_heartbeat(self) -> None:
+        if not self.current_session or self._live_sync_in_progress:
+            return
+        sid = self.current_session["session_id"]
+        all_items = self.scan_model.all_items()
+        full_replace = (self._synced_session_id != sid)
+
+        cur_sigs: Dict[int, Tuple[float, str, str]] = {}
+        upserts: List[dict] = []
+        for it in all_items:
+            iid = int(it["id"])
+            sig = (float(it.get("quantity") or 1.0), str(it.get("location") or ""), str(it.get("barcode") or ""))
+            cur_sigs[iid] = sig
+            if full_replace or self._synced_item_sigs.get(iid) != sig:
+                upserts.append({
+                    "id": iid,
+                    "location": it.get("location") or "",
+                    "barcode": it.get("barcode") or "",
+                    "article": it.get("article") or "",
+                    "product_name": it.get("product_name") or "",
+                    "department": it.get("department") or "",
+                    "quantity": float(it.get("quantity") or 1.0),
+                    "is_known": int(it.get("is_known") or 0),
+                })
+        deleted_ids = [] if full_replace else [iid for iid in self._synced_item_sigs if iid not in cur_sigs]
+
+        self._live_sync_in_progress = True
+
+        def _ok(res: dict) -> None:
+            self._live_sync_in_progress = False
+            if not isinstance(res, dict):
+                return
+            self._synced_session_id = sid
+            self._synced_item_sigs = cur_sigs
+            if res.get("deleted"):
+                try:
+                    core_engine.delete_session(sid)
+                except Exception:
+                    pass
+                self._go_home()
+                self._show_alert("🧹 Сеанс закрыт и очищен старшим аудитором.", "warning")
+                return
+            locked = bool(res.get("locked", False))
+            if locked != self._remote_locked:
+                self._set_remote_locked(locked)
+            if res.get("force_upload") and not self._force_uploading:
+                self._run_forced_upload()
+
+        def _err(_e: str) -> None:
+            self._live_sync_in_progress = False
+
+        self._start_worker(
+            core_engine.send_live_heartbeat,
+            _ok,
+            _err,
+            sid,
+            upserts,
+            deleted_ids,
+            self._last_scan_ts,
+            full_replace,
+        )
+
     def _refresh_open_session_items(self) -> None:
         if not self.current_session:
             return
@@ -2412,7 +2511,13 @@ class InverScanWindow(QMainWindow):
         self._update_kpis()
 
         self._undo_stack.clear()
+        self._remote_locked = False
+        self._force_uploading = False
+        self._synced_session_id = None
+        self._synced_item_sigs = {}
+        self._set_remote_locked(False)
         self._update_live_banner(animate=False)
+        QTimer.singleShot(800, self._run_live_heartbeat)
         self.stack.setCurrentWidget(self.page_session)
         self._scroll_to_bottom()
         self._set_scan_status("Готов к сканированию")
@@ -2545,6 +2650,11 @@ class InverScanWindow(QMainWindow):
         if not raw:
             return
 
+        if self._remote_locked:
+            self.audio.play_locked()
+            self._set_scan_status("🔒 Сеанс временно заблокирован старшим аудитором", "#B91C1C")
+            return
+
         # Если выделено >1 ячеек — сканер заблокирован (защита от случайного ввода)
         if self.table_view.is_scanner_locked():
             self.audio.play_locked()
@@ -2572,6 +2682,7 @@ class InverScanWindow(QMainWindow):
             return
 
         self.scan_model.append_item(item)
+        self._last_scan_ts = time.time()
         self._push_undo({"type": "add", "items": [dict(item)]})
         if self._has_active_filters():
             self._clear_filters(silent=False)
@@ -2615,6 +2726,7 @@ class InverScanWindow(QMainWindow):
             return
 
         self.scan_model.append_item(item)
+        self._last_scan_ts = time.time()
         self._push_undo({"type": "add", "items": [dict(item)]})
         if self._has_active_filters():
             self._clear_filters(silent=False)
