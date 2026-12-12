@@ -24,7 +24,7 @@
   ],
   "cloud_upload_url": "https://inverscan-bot.onrender.com/api/upload",
   "upload_secret": "INVER_SECRET_2026",
-  "max_single_qty": 5000,
+  "max_single_qty": 9999,
   "min_barcode_len": 4,
   "max_barcode_len": 18
 }

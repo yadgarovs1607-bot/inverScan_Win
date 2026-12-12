@@ -56,15 +56,39 @@ CONFIG_PATH = _resolve_config_path()
 def load_config() -> dict:
     p = _resolve_config_path()
     if p.exists():
-        return json.loads(p.read_text(encoding="utf-8"))
-    return {
-        "branches": [f"S{i:02d}" for i in range(1, 22)],
-        "cloud_upload_url": "https://inverscan-bot.onrender.com/api/upload",
-        "upload_secret": "INVER_SECRET_2026",
-        "max_single_qty": 5000,
-        "min_barcode_len": 4,
-        "max_barcode_len": 18,
-    }
+        cfg = json.loads(p.read_text(encoding="utf-8"))
+    else:
+        cfg = {
+            "branches": [f"S{i:02d}" for i in range(1, 22)],
+            "cloud_upload_url": "https://inverscan-bot.onrender.com/api/upload",
+            "upload_secret": "INVER_SECRET_2026",
+            "max_single_qty": 9999,
+            "min_barcode_len": 4,
+            "max_barcode_len": 18,
+        }
+    if int(cfg.get("max_single_qty") or 0) <= 5000:
+        cfg["max_single_qty"] = 9999
+    return cfg
+
+
+def load_ui_prefs() -> dict:
+    p = DATA_DIR / "ui_prefs.json"
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {"dark_mode": False}
+
+
+def save_ui_prefs(prefs: dict) -> None:
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        (DATA_DIR / "ui_prefs.json").write_text(
+            json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception:
+        pass
 
 
 def get_db() -> sqlite3.Connection:

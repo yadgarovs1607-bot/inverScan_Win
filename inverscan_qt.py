@@ -21,6 +21,7 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -65,7 +66,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 DEPARTMENTS = [
     "FMCG",
@@ -205,6 +206,31 @@ class ScanTableModel(QAbstractTableModel):
         self._fg_mismatch = QBrush(QColor("#713F12"))
         self._fg_ok = QBrush(QColor("#15803D"))
         self._fg_loc = QBrush(QColor("#1D4ED8"))
+
+    def set_dark_mode(self, dark: bool) -> None:
+        if dark:
+            self._bg_white = QBrush(QColor("#0F172A"))
+            self._bg_zebra = QBrush(QColor("#162033"))
+            self._bg_unknown = QBrush(QColor("#3F1518"))
+            self._bg_mismatch = QBrush(QColor("#3B2A0C"))
+            self._fg_default = QBrush(QColor("#E2E8F0"))
+            self._fg_muted = QBrush(QColor("#94A3B8"))
+            self._fg_unknown = QBrush(QColor("#FCA5A5"))
+            self._fg_mismatch = QBrush(QColor("#FDE68A"))
+            self._fg_ok = QBrush(QColor("#4ADE80"))
+            self._fg_loc = QBrush(QColor("#60A5FA"))
+        else:
+            self._bg_white = QBrush(QColor("#FFFFFF"))
+            self._bg_zebra = QBrush(QColor("#F8FAFC"))
+            self._bg_unknown = QBrush(QColor("#FEE2E2"))
+            self._bg_mismatch = QBrush(QColor("#FEF9C3"))
+            self._fg_default = QBrush(QColor("#0F172A"))
+            self._fg_muted = QBrush(QColor("#64748B"))
+            self._fg_unknown = QBrush(QColor("#991B1B"))
+            self._fg_mismatch = QBrush(QColor("#713F12"))
+            self._fg_ok = QBrush(QColor("#15803D"))
+            self._fg_loc = QBrush(QColor("#1D4ED8"))
+        self.layoutChanged.emit()
 
     def set_target_dept(self, dept: str) -> None:
         self._target_dept = dept or "Все отделы"
@@ -463,6 +489,7 @@ class ExcelScanTableView(QTableView):
     return_to_barcode = Signal()
     forward_char_to_barcode = Signal(str)
     undo_requested = Signal()
+    qty_scanner_aborted = Signal(int)
 
     def __init__(self, model: ScanTableModel, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -680,7 +707,13 @@ class ExcelScanTableView(QTableView):
 
         if commit and item_id >= 0:
             val = core_engine.to_float(text, -1.0)
-            if val > 0:
+            is_scanner_like = (
+                val > 9999
+                or (val <= 0 and (len(text) >= 5 or bool(re.search(r"[A-Za-zА-Яа-яЁё]", text))))
+            )
+            if is_scanner_like:
+                self.qty_scanner_aborted.emit(item_id)
+            elif val > 0:
                 self.qty_committed.emit(item_id, val, move_dir)
             else:
                 self.status_hint.emit("Количество должно быть больше 0.")
@@ -922,6 +955,7 @@ class LiveScanBanner(QFrame):
         self.setObjectName("LiveScanBanner")
         self.setFixedHeight(56)
 
+        self._dark_mode = False
         self._accent_hex = "#CBD5E1"
         self._border_hex = "#E2E8F0"
         self._current_bg = QColor("#FFFFFF")
@@ -1019,6 +1053,39 @@ class LiveScanBanner(QFrame):
         else:
             self.btn_undo.setText("↶ Ctrl+Z")
 
+    def set_dark_mode(self, dark: bool) -> None:
+        self._dark_mode = bool(dark)
+        if dark:
+            self.btn_undo.setStyleSheet(
+                '''
+                QPushButton {
+                    background: #1E293B; color: #E2E8F0; border: 1px solid #334155;
+                    border-radius: 6px; padding: 0 10px; font-size: 8.5pt; font-weight: 600;
+                }
+                QPushButton:hover:enabled {
+                    background: #1E3A5F; border-color: #3B82F6; color: #93C5FD;
+                }
+                QPushButton:disabled {
+                    color: #475569; border-color: #1E293B; background: transparent;
+                }
+                '''
+            )
+        else:
+            self.btn_undo.setStyleSheet(
+                '''
+                QPushButton {
+                    background: #F8FAFC; color: #334155; border: 1px solid #CBD5E1;
+                    border-radius: 6px; padding: 0 10px; font-size: 8.5pt; font-weight: 600;
+                }
+                QPushButton:hover:enabled {
+                    background: #EFF6FF; border-color: #2563EB; color: #1D4ED8;
+                }
+                QPushButton:disabled {
+                    color: #CBD5E1; border-color: #E2E8F0; background: transparent;
+                }
+                '''
+            )
+
     def set_idle(self) -> None:
         self._anim.stop()
         self._accent_hex = "#CBD5E1"
@@ -1032,7 +1099,9 @@ class LiveScanBanner(QFrame):
             "color: #94A3B8; font-size: 8.5pt; font-weight: 500; background: transparent;"
         )
         self.lbl_streak.setVisible(False)
-        self._apply_frame_style("#FFFFFF")
+        self._border_hex = "#334155" if self._dark_mode else "#E2E8F0"
+        self._accent_hex = "#475569" if self._dark_mode else "#CBD5E1"
+        self._apply_frame_style("#1E293B" if self._dark_mode else "#FFFFFF")
 
     def show_scan(
         self,
@@ -1051,40 +1120,41 @@ class LiveScanBanner(QFrame):
         dept = str(item.get("department") or "")
         loc = str(item.get("location") or "")
 
+        dm = self._dark_mode
         if status == "unknown":
-            self._accent_hex = "#DC2626"
-            self._border_hex = "#FCA5A5"
-            flash_col = QColor("#FCA5A5")
-            rest_col = QColor("#FEF2F2")
-            title_col = "#991B1B"
-            sub_col = "#B91C1C"
-            badge_bg = "#FEE2E2"
-            badge_fg = "#B91C1C"
-            badge_bd = "#F87171"
+            self._accent_hex = "#EF4444" if dm else "#DC2626"
+            self._border_hex = "#7F1D1D" if dm else "#FCA5A5"
+            flash_col = QColor("#991B1B") if dm else QColor("#FCA5A5")
+            rest_col = QColor("#3B1216") if dm else QColor("#FEF2F2")
+            title_col = "#FCA5A5" if dm else "#991B1B"
+            sub_col = "#F87171" if dm else "#B91C1C"
+            badge_bg = "#450A0A" if dm else "#FEE2E2"
+            badge_fg = "#FCA5A5" if dm else "#B91C1C"
+            badge_bd = "#EF4444" if dm else "#F87171"
             title_text = f"НЕИЗВЕСТНЫЙ ТОВАР  •  {bc}"
             sub_text = f"Локация: {loc}  •  Нет в базе Дата.xlsx"
         elif status == "wrong_dept":
-            self._accent_hex = "#D97706"
-            self._border_hex = "#FCD34D"
-            flash_col = QColor("#FDE047")
-            rest_col = QColor("#FEFCE8")
-            title_col = "#92400E"
-            sub_col = "#B45309"
-            badge_bg = "#FEF3C7"
-            badge_fg = "#92400E"
+            self._accent_hex = "#F59E0B" if dm else "#D97706"
+            self._border_hex = "#78350F" if dm else "#FCD34D"
+            flash_col = QColor("#854D0E") if dm else QColor("#FDE047")
+            rest_col = QColor("#36260B") if dm else QColor("#FEFCE8")
+            title_col = "#FDE68A" if dm else "#92400E"
+            sub_col = "#FBBF24" if dm else "#B45309"
+            badge_bg = "#451A03" if dm else "#FEF3C7"
+            badge_fg = "#FDE68A" if dm else "#92400E"
             badge_bd = "#F59E0B"
             title_text = f"ДРУГОЙ ОТДЕЛ ({dept})  •  {pname}"
             sub_text = f"Штрихкод: {bc}  •  Локация: {loc}"
         else:
-            self._accent_hex = "#16A34A"
-            self._border_hex = "#E2E8F0"
-            flash_col = QColor("#86EFAC")
-            rest_col = QColor("#FFFFFF")
-            title_col = "#0F172A"
-            sub_col = "#475569"
-            badge_bg = "#ECFDF5"
-            badge_fg = "#15803D"
-            badge_bd = "#86EFAC"
+            self._accent_hex = "#22C55E" if dm else "#16A34A"
+            self._border_hex = "#334155" if dm else "#E2E8F0"
+            flash_col = QColor("#166534") if dm else QColor("#86EFAC")
+            rest_col = QColor("#1E293B") if dm else QColor("#FFFFFF")
+            title_col = "#F1F5F9" if dm else "#0F172A"
+            sub_col = "#94A3B8" if dm else "#475569"
+            badge_bg = "#064E3B" if dm else "#ECFDF5"
+            badge_fg = "#4ADE80" if dm else "#15803D"
+            badge_bd = "#22C55E" if dm else "#86EFAC"
             title_text = pname
             sub_parts = [f"Штрихкод: {bc}"]
             if dept:
@@ -1261,7 +1331,9 @@ QPushButton#DangerBtn {
 QPushButton#DangerBtn:hover {
     background-color: #FECACA;
 }
-QPushButton#InfoBtn {
+QPushButton#KpiChip:hover, QPushButton#KpiChipWarn:hover { border-color: #2563EB; }
+QPushButton#KpiChipWarn:checked, QPushButton#KpiChip:checked { background: #DC2626; color: #FFFFFF; border: 2px solid #991B1B; }
+QPushButton#InfoBtn, QPushButton#ThemeBtn {
     background-color: #F1F5F9;
     color: #475569;
     border: 1px solid #CBD5E1;
@@ -1272,7 +1344,7 @@ QPushButton#InfoBtn {
     font-size: 10pt;
     padding: 0px;
 }
-QPushButton#InfoBtn:hover {
+QPushButton#InfoBtn:hover, QPushButton#ThemeBtn:hover {
     background-color: #EFF6FF;
     color: #1D4ED8;
     border-color: #93C5FD;
@@ -1353,7 +1425,7 @@ QLabel#LocBadge {
     border-radius: 5px;
     padding: 4px 12px;
 }
-QLabel#KpiChip {
+QLabel#KpiChip, QPushButton#KpiChip {
     background-color: #F8FAFC;
     color: #0F172A;
     border: 1px solid #CBD5E1;
@@ -1362,7 +1434,7 @@ QLabel#KpiChip {
     font-size: 8.5pt;
     font-weight: 600;
 }
-QLabel#KpiChipWarn {
+QLabel#KpiChipWarn, QPushButton#KpiChipWarn {
     background-color: #FEE2E2;
     color: #991B1B;
     border: 1px solid #FCA5A5;
@@ -1390,6 +1462,122 @@ QHeaderView::section {
     border-right: 1px solid #CBD5E1;
     border-bottom: 1px solid #CBD5E1;
 }
+"""
+
+
+
+DARK_QSS = """
+QMainWindow, QWidget {
+    background: #0F172A;
+    color: #E2E8F0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 9.5pt;
+}
+QFrame#TopBar, QFrame#RibbonBar {
+    background: #1E293B;
+    border-bottom: 1px solid #334155;
+}
+QFrame#SubBar {
+    background: #162033;
+    border-bottom: 1px solid #334155;
+}
+QFrame#Card {
+    background: #1E293B;
+    border: 1px solid #334155;
+    border-radius: 8px;
+}
+QLabel#BrandTitle { color: #F8FAFC; font-size: 12pt; font-weight: 700; }
+QLabel#SectionTitle { color: #F8FAFC; font-size: 11pt; font-weight: 700; }
+QLabel#FieldLabel { color: #94A3B8; font-size: 8.5pt; font-weight: 600; }
+QLabel#CatalogPill {
+    background: #0F172A; color: #93C5FD; border: 1px solid #334155;
+    border-radius: 12px; padding: 4px 12px; font-size: 8.5pt; font-weight: 600;
+}
+QLabel#SessionPill {
+    background: #1E3A5F; color: #BFDBFE; border: 1px solid #2563EB;
+    border-radius: 12px; padding: 4px 12px; font-size: 8.5pt; font-weight: 600;
+}
+QLabel#KpiChip, QPushButton#KpiChip {
+    background: #0F172A; color: #E2E8F0; border: 1px solid #334155;
+    border-radius: 6px; padding: 4px 9px; font-size: 8.5pt; font-weight: 600;
+}
+QPushButton#KpiChip:hover { border-color: #60A5FA; background: #1E293B; }
+QPushButton#KpiChipWarn {
+    background: #450A0A; color: #FCA5A5; border: 1px solid #EF4444;
+    border-radius: 6px; padding: 4px 9px; font-size: 8.5pt; font-weight: 700;
+}
+QPushButton#KpiChipWarn:checked, QPushButton#KpiChip:checked {
+    background: #DC2626; color: #FFFFFF; border: 2px solid #FCA5A5;
+}
+QLabel#LocBadge {
+    background: #1E3A8A; color: #FFFFFF; border-radius: 6px;
+    padding: 5px 12px; font-size: 10.5pt; font-weight: 700;
+}
+QLineEdit, QComboBox, QDateEdit, QSpinBox {
+    background: #0F172A; color: #F1F5F9; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 10px;
+}
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus { border: 2px solid #3B82F6; }
+QLineEdit#BarcodeInput {
+    background: #0B192E; color: #F8FAFC; border: 2px solid #3B82F6;
+    border-radius: 6px; padding: 6px 10px; font-size: 10.5pt; font-weight: 600;
+}
+QLineEdit#BarcodeInput[locked="true"] {
+    background: #3B2A0C; border: 2px solid #F59E0B; color: #FDE68A;
+}
+QComboBox QAbstractItemView {
+    background: #1E293B; color: #F1F5F9;
+    selection-background-color: #2563EB; selection-color: #FFFFFF;
+    border: 1px solid #334155;
+}
+QPushButton {
+    background: #1E293B; color: #E2E8F0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-weight: 600;
+}
+QPushButton:hover { background: #334155; border-color: #475569; }
+QPushButton:disabled { background: #0F172A; color: #475569; border-color: #1E293B; }
+QPushButton#PrimaryBtn { background: #2563EB; color: #FFFFFF; border: none; }
+QPushButton#PrimaryBtn:hover { background: #1D4ED8; }
+QPushButton#SuccessBtn { background: #15803D; color: #FFFFFF; border: none; }
+QPushButton#SuccessBtn:hover { background: #166534; }
+QPushButton#DangerBtn { background: #B91C1C; color: #FFFFFF; border: none; }
+QPushButton#DangerBtn:hover { background: #991B1B; }
+QPushButton#SegBtn {
+    background: #0F172A; color: #CBD5E1; border: 1px solid #334155;
+    border-radius: 6px; padding: 7px 10px;
+}
+QPushButton#SegBtn:checked { background: #1E3A8A; color: #FFFFFF; border: 1px solid #3B82F6; }
+QPushButton#LetterBtn {
+    background: #0F172A; color: #E2E8F0; border: 1px solid #334155;
+    border-radius: 5px; font-weight: 700;
+}
+QPushButton#LetterBtn:checked { background: #2563EB; color: #FFFFFF; border: 1px solid #60A5FA; }
+QPushButton#LetterBtn:disabled { background: #1E293B; color: #475569; border: 1px dashed #334155; }
+QPushButton#InfoBtn, QPushButton#ThemeBtn {
+    background: #0F172A; color: #93C5FD; border: 1px solid #334155;
+    border-radius: 13px; font-size: 9.5pt; font-weight: 700; padding: 0;
+}
+QPushButton#InfoBtn:hover, QPushButton#ThemeBtn:hover {
+    background: #1E3A5F; border-color: #3B82F6; color: #FFFFFF;
+}
+QTableView, QTableWidget {
+    background: #0F172A; alternate-background-color: #162033;
+    color: #E2E8F0; gridline-color: #1E293B; border: none;
+    selection-background-color: #1E3A8A; selection-color: #FFFFFF;
+}
+QHeaderView::section {
+    background: #1E293B; color: #CBD5E1; border: none;
+    border-right: 1px solid #334155; border-bottom: 1px solid #334155;
+    padding: 6px 8px; font-weight: 600; font-size: 8.5pt;
+}
+QFrame#AlertFrame { border-radius: 6px; padding: 4px 10px; }
+QFrame#AlertFrame[level="info"] { background: #1E3A5F; border: 1px solid #2563EB; }
+QFrame#AlertFrame[level="success"] { background: #064E3B; border: 1px solid #16A34A; }
+QFrame#AlertFrame[level="warning"] { background: #451A03; border: 1px solid #D97706; }
+QFrame#AlertFrame[level="danger"] { background: #450A0A; border: 1px solid #DC2626; }
+QScrollBar:vertical { background: #0F172A; width: 10px; }
+QScrollBar::handle:vertical { background: #334155; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #475569; }
 """
 
 
@@ -1429,6 +1617,8 @@ class InverScanWindow(QMainWindow):
         self._sync_timer.setTimerType(Qt.TimerType.CoarseTimer)
         self._sync_timer.setInterval(10_000)
         self._sync_timer.timeout.connect(lambda: self._run_silent_sync(timeout_version=8))
+        self._dark_mode = bool(core_engine.load_ui_prefs().get("dark_mode", False))
+        self._apply_theme(self._dark_mode)
         self._sync_timer.start()
 
     # =========================================================================
@@ -1485,6 +1675,14 @@ class InverScanWindow(QMainWindow):
         h_lay.addWidget(self.btn_load_data)
         h_lay.addWidget(self.btn_home)
         h_lay.addWidget(self.btn_finish)
+
+        self.btn_theme = QPushButton("🌙")
+        self.btn_theme.setObjectName("ThemeBtn")
+        self.btn_theme.setFixedSize(26, 26)
+        self.btn_theme.setToolTip("Тёмная / светлая тема")
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme.clicked.connect(self._toggle_dark_mode)
+        h_lay.addWidget(self.btn_theme)
 
         self.btn_about = QPushButton("i")
         self.btn_about.setObjectName("InfoBtn")
@@ -1754,8 +1952,12 @@ class InverScanWindow(QMainWindow):
         self.kpi_qty.setObjectName("KpiChip")
         self.kpi_rows = QLabel("Строк: 0")
         self.kpi_rows.setObjectName("KpiChip")
-        self.kpi_unk = QLabel("Неизв: 0")
+        self.kpi_unk = QPushButton("Неизв: 0")
         self.kpi_unk.setObjectName("KpiChip")
+        self.kpi_unk.setCheckable(True)
+        self.kpi_unk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.kpi_unk.setToolTip("Нажмите, чтобы показать только неизвестные товары")
+        self.kpi_unk.clicked.connect(self._on_toggle_unknown_filter)
         self.kpi_lsp = QLabel("LSP: 0")
         self.kpi_lsp.setObjectName("KpiChip")
 
@@ -1830,6 +2032,7 @@ class InverScanWindow(QMainWindow):
         self.scan_model = ScanTableModel(self)
         self.table_view = ExcelScanTableView(self.scan_model, self)
         self.table_view.qty_committed.connect(self._on_qty_committed)
+        self.table_view.qty_scanner_aborted.connect(self._on_qty_scanner_aborted)
         self.table_view.paste_requested.connect(self._on_bulk_paste)
         self.table_view.delete_requested.connect(self._on_delete_item_ids)
         self.table_view.selection_state_changed.connect(self._on_table_selection_changed)
@@ -2370,6 +2573,8 @@ class InverScanWindow(QMainWindow):
 
         self.scan_model.append_item(item)
         self._push_undo({"type": "add", "items": [dict(item)]})
+        if self._has_active_filters():
+            self._clear_filters(silent=False)
         self._refresh_filter_dropdowns()
         self._update_kpis()
         self._update_live_banner(animate=True)
@@ -2411,6 +2616,8 @@ class InverScanWindow(QMainWindow):
 
         self.scan_model.append_item(item)
         self._push_undo({"type": "add", "items": [dict(item)]})
+        if self._has_active_filters():
+            self._clear_filters(silent=False)
         self._refresh_filter_dropdowns()
         self._update_kpis()
         self._update_live_banner(animate=True)
@@ -2635,10 +2842,35 @@ class InverScanWindow(QMainWindow):
         self.cmb_filter_dept.setCurrentIndex(idx_d if idx_d >= 0 else 0)
         self.cmb_filter_dept.blockSignals(False)
 
+    def _has_active_filters(self) -> bool:
+        return bool(
+            (self.cmb_filter_loc.currentData() or "")
+            or (self.cmb_filter_dept.currentData() or "")
+            or self.inp_search.text().strip()
+            or self.kpi_unk.isChecked()
+        )
+
+    def _on_toggle_unknown_filter(self, checked: bool) -> None:
+        self.cmb_filter_dept.blockSignals(True)
+        if checked:
+            idx = self.cmb_filter_dept.findData("__UNKNOWN__")
+            if idx >= 0:
+                self.cmb_filter_dept.setCurrentIndex(idx)
+        else:
+            if (self.cmb_filter_dept.currentData() or "") == "__UNKNOWN__":
+                self.cmb_filter_dept.setCurrentIndex(0)
+        self.cmb_filter_dept.blockSignals(False)
+        self._apply_filters()
+        self.inp_barcode.setFocus()
+
     def _apply_filters(self) -> None:
+        dept_val = self.cmb_filter_dept.currentData() or ""
+        self.kpi_unk.blockSignals(True)
+        self.kpi_unk.setChecked(dept_val == "__UNKNOWN__")
+        self.kpi_unk.blockSignals(False)
         self.scan_model.set_filters(
             loc=self.cmb_filter_loc.currentData() or "",
-            dept=self.cmb_filter_dept.currentData() or "",
+            dept=dept_val,
             query=self.inp_search.text(),
         )
         self._update_kpis()
@@ -2647,15 +2879,58 @@ class InverScanWindow(QMainWindow):
         self.cmb_filter_loc.blockSignals(True)
         self.cmb_filter_dept.blockSignals(True)
         self.inp_search.blockSignals(True)
+        self.kpi_unk.blockSignals(True)
         self.cmb_filter_loc.setCurrentIndex(0)
         self.cmb_filter_dept.setCurrentIndex(0)
         self.inp_search.clear()
+        self.kpi_unk.setChecked(False)
         self.cmb_filter_loc.blockSignals(False)
         self.cmb_filter_dept.blockSignals(False)
         self.inp_search.blockSignals(False)
+        self.kpi_unk.blockSignals(False)
         if not silent:
             self._apply_filters()
             self.inp_barcode.setFocus()
+
+    def _on_qty_scanner_aborted(self, item_id: int) -> None:
+        if not self.current_session:
+            return
+        try:
+            saved = core_engine.update_scan_qty(self.current_session["session_id"], item_id, 1.0)
+            self.scan_model.update_item_qty(item_id, saved)
+        except Exception:
+            pass
+        self.audio.play_error()
+        self.table_view.clear_excel_selection()
+        self._update_kpis()
+        self._update_live_banner(animate=False)
+        self._set_scan_status("Скан или число > 9999 в Кол-во — отменено, сброшено на 1", "#B91C1C")
+        self.inp_barcode.setFocus()
+
+    def _toggle_dark_mode(self) -> None:
+        self._dark_mode = not self._dark_mode
+        prefs = core_engine.load_ui_prefs()
+        prefs["dark_mode"] = self._dark_mode
+        core_engine.save_ui_prefs(prefs)
+        self._apply_theme(self._dark_mode)
+
+    def _apply_theme(self, dark: bool) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(DARK_QSS if dark else APP_QSS)
+        self.btn_theme.setText("☀️" if dark else "🌙")
+        self.scan_model.set_dark_mode(dark)
+        self.live_banner.set_dark_mode(dark)
+        self._update_live_banner(animate=False)
+
+    def activate_from_second_instance(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+        if self.current_session and self.stack.currentWidget() == self.page_session:
+            self._unlock_and_focus_barcode()
 
     def _update_kpis(self) -> None:
         items = self.scan_model.all_items()
@@ -2784,6 +3059,9 @@ class InverScanWindow(QMainWindow):
         event.accept()
 
 
+SINGLE_INSTANCE_KEY = "InverScan_SingleInstance_v2"
+
+
 def main() -> None:
     # Корректное масштабирование на HiDPI экранах Windows 10/11
     QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -2793,9 +3071,37 @@ def main() -> None:
     app.setApplicationName("InverScan")
     app.setApplicationVersion(APP_VERSION)
     app.setStyle("Fusion")
-    app.setStyleSheet(APP_QSS)
+
+    # Защита от повторного запуска (Single Instance)
+    probe = QLocalSocket()
+    probe.connectToServer(SINGLE_INSTANCE_KEY)
+    if probe.waitForConnected(250):
+        probe.write(b"ACTIVATE")
+        probe.flush()
+        probe.waitForBytesWritten(250)
+        probe.disconnectFromServer()
+        sys.exit(0)
+
+    QLocalServer.removeServer(SINGLE_INSTANCE_KEY)
+    ipc_server = QLocalServer()
+    ipc_server.listen(SINGLE_INSTANCE_KEY)
+
+    dark_init = bool(core_engine.load_ui_prefs().get("dark_mode", False))
+    app.setStyleSheet(DARK_QSS if dark_init else APP_QSS)
 
     win = InverScanWindow()
+
+    def _on_second_instance() -> None:
+        while ipc_server.hasPendingConnections():
+            conn = ipc_server.nextPendingConnection()
+            if conn:
+                conn.waitForReadyRead(100)
+                conn.readAll()
+                conn.close()
+                conn.deleteLater()
+        win.activate_from_second_instance()
+
+    ipc_server.newConnection.connect(_on_second_instance)
     win.show()
     sys.exit(app.exec())
 
