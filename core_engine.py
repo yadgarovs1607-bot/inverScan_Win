@@ -330,8 +330,8 @@ def import_catalog_tsv_gz(gz_bytes: bytes, version: str, updated_at: str) -> int
             if len(parts) < 2 or not parts[0]:
                 continue
             bc = parts[0]
-            name = parts[1] if len(parts) > 1 else ""
-            art = parts[2] if len(parts) > 2 else ""
+            art = parts[1] if len(parts) > 1 else ""
+            name = parts[2] if len(parts) > 2 else ""
             dept = parts[3] if len(parts) > 3 else ""
             grp = parts[4] if len(parts) > 4 else ""
             cat = parts[5] if len(parts) > 5 else ""
