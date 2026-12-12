@@ -1301,14 +1301,14 @@ def send_live_heartbeat(
         "deleted_ids": deleted_ids,
         "full_replace": bool(full_replace),
     }
-    req = urllib.request.Request(
+    resp = _HTTP.post(
         url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        json=payload,
         headers={
             "Content-Type": "application/json",
             "X-Upload-Secret": str(cfg.get("upload_secret") or ""),
         },
-        method="POST",
+        timeout=8,
     )
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    resp.raise_for_status()
+    return resp.json()
