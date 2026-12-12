@@ -1125,12 +1125,12 @@ class InverScanWindow(QMainWindow):
         core_engine.init_db()
         self._reload_meta_ui()
 
-        # Тихая авто-синхронизация при запуске и каждые 90 секунд (VeryCoarseTimer = 0% CPU)
-        QTimer.singleShot(400, lambda: self._run_silent_sync(timeout_version=65))
+        # Тихая живая авто-синхронизация при запуске и каждые 10 секунд (Keep-Alive, ~0% CPU)
+        QTimer.singleShot(300, lambda: self._run_silent_sync(timeout_version=65))
         self._sync_timer = QTimer(self)
-        self._sync_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
-        self._sync_timer.setInterval(90_000)
-        self._sync_timer.timeout.connect(lambda: self._run_silent_sync(timeout_version=18))
+        self._sync_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        self._sync_timer.setInterval(10_000)
+        self._sync_timer.timeout.connect(lambda: self._run_silent_sync(timeout_version=8))
         self._sync_timer.start()
 
     # =========================================================================
@@ -1333,12 +1333,6 @@ class InverScanWindow(QMainWindow):
         self.lbl_taken_info.setVisible(False)
         z_lay.addWidget(self.lbl_taken_info)
 
-        z_lay.addWidget(self._field_lbl("Начальный стеллаж №"))
-        self.spin_shelf_num = QSpinBox()
-        self.spin_shelf_num.setRange(1, 999)
-        self.spin_shelf_num.setValue(1)
-        self.spin_shelf_num.setFixedWidth(110)
-        z_lay.addWidget(self.spin_shelf_num)
         l_lay.addWidget(self.zal_panel)
 
         l_lay.addWidget(self._field_lbl("Дата"))
@@ -1595,6 +1589,18 @@ class InverScanWindow(QMainWindow):
 
         self._start_worker(core_engine.sync_from_bot, _done, _err, timeout_version=timeout_version)
 
+    def _refresh_open_session_items(self) -> None:
+        if not self.current_session:
+            return
+        try:
+            sess, items = core_engine.get_session(self.current_session["session_id"])
+            self.current_session = sess
+            self.scan_model.set_items(items)
+            self._refresh_filter_dropdowns()
+            self._update_kpis()
+        except Exception:
+            pass
+
     def _apply_sync_result(self, res: dict) -> None:
         if not isinstance(res, dict):
             return
@@ -1607,8 +1613,11 @@ class InverScanWindow(QMainWindow):
         if changed_any:
             self._reload_meta_ui(preserve_selection=True)
             if status == "updated":
+                self._refresh_open_session_items()
+                resolved = int(res.get("resolved_unknowns") or 0)
+                extra = f" (распознано неизвестных: {resolved})" if resolved > 0 else ""
                 self._show_alert(
-                    f"База товаров автоматически обновлена из бота: {res.get('count', 0):,} поз.".replace(",", " "),
+                    f"База товаров автоматически обновлена из бота: {res.get('count', 0):,} поз.{extra}".replace(",", " "),
                     "success",
                 )
             elif (res.get("cleared_count") or 0) > 0:
@@ -1620,6 +1629,11 @@ class InverScanWindow(QMainWindow):
                         self.current_session = None
                         self._go_home()
                         self._show_alert("Сеансы были очищены в боте — локальный список обновлён.", "warning")
+                else:
+                    self._show_alert("Сеансы были очищены в боте — список обновлён.", "info")
+        elif not self.current_session and self.stack.currentWidget() is self.page_home:
+            # Живое обновление занятых букв A–Z в реальном времени без перезапуска
+            self._refresh_taken_letters()
 
     # =========================================================================
     # Home Screen Logic
@@ -1708,7 +1722,6 @@ class InverScanWindow(QMainWindow):
         self.selected_zone = zone
         self.btn_zone_zal.setChecked(zone == "ZAL")
         self.btn_zone_sklad.setChecked(zone == "SKLAD")
-        self.zal_panel.setVisible(zone == "ZAL")
 
     def _select_letter(self, ch: str) -> None:
         if ch in self.taken_letters_map:
@@ -1762,8 +1775,8 @@ class InverScanWindow(QMainWindow):
             self._show_alert("Введите имя сотрудника.", "warning")
             self.inp_employee.setFocus()
             return
-        if self.selected_zone == "ZAL" and not self.selected_letter:
-            self._show_alert("Все буквы заняты. Выберите свободную букву или режим Склад.", "danger")
+        if not self.selected_letter:
+            self._show_alert("Выберите свободную букву локации.", "danger")
             return
 
         sdate = self.date_edit.date().toString("yyyy-MM-dd")
@@ -1789,8 +1802,8 @@ class InverScanWindow(QMainWindow):
             employee=emp,
             target_dept=self.selected_dept,
             zone=self.selected_zone,
-            loc_prefix=self.selected_letter if self.selected_zone == "ZAL" else "",
-            loc_num=self.spin_shelf_num.value(),
+            loc_prefix=self.selected_letter,
+            loc_num=1,
             scan_date=sdate,
         )
 
@@ -1833,7 +1846,8 @@ class InverScanWindow(QMainWindow):
             self.btn_load_data.setEnabled(True)
             self.btn_load_data.setText("Загрузить Дата")
             self._reload_meta_ui(preserve_selection=True)
-            self._show_alert(f"База товаров загружена: {total:,} поз.".replace(",", " "), "success")
+            self._refresh_open_session_items()
+            self._show_alert(f"База товаров загружена: {total:,} поз. Неизвестные строки перепроверены.".replace(",", " "), "success")
 
         def _err(err: str) -> None:
             self.btn_load_data.setEnabled(True)

@@ -15,6 +15,8 @@ from typing import Dict, List, Optional, Tuple
 import openpyxl
 import requests
 
+_HTTP = requests.Session()
+
 try:
     from python_calamine import CalamineWorkbook
     HAS_CALAMINE = True
@@ -311,6 +313,7 @@ def import_catalog_file(file_path: Path) -> int:
             (now,),
         )
     conn.close()
+    reconcile_unknown_scans()
     return total
 
 
@@ -359,6 +362,68 @@ def import_catalog_tsv_gz(gz_bytes: bytes, version: str, updated_at: str) -> int
     conn.close()
     return total
 
+
+
+def reconcile_unknown_scans() -> int:
+    """
+    Перепроверяет все ранее отсканированные неизвестные строки (is_known = 0)
+    по обновлённой таблице products (по штрихкоду, QR упаковки L...801 и артикулу).
+    Возвращает количество автоматически распознанных строк.
+    """
+    conn = get_db()
+    unknowns = conn.execute(
+        "SELECT id, barcode FROM scan_items WHERE is_known = 0"
+    ).fetchall()
+    if not unknowns:
+        conn.close()
+        return 0
+
+    updates: List[tuple] = []
+    for row in unknowns:
+        raw_bc = str(row["barcode"] or "").strip()
+        if not raw_bc:
+            continue
+        prod = None
+        qr_cands = parse_pack_qr_candidates(raw_bc)
+        if qr_cands:
+            prod, _ = lookup_product_by_qr(conn, raw_bc)
+        else:
+            bc_clean = clean_barcode(raw_bc)
+            if bc_clean.isdigit():
+                prod = conn.execute("SELECT * FROM products WHERE barcode = ?", (bc_clean,)).fetchone()
+            if not prod:
+                prod = conn.execute(
+                    "SELECT * FROM products WHERE LOWER(article) = LOWER(?) LIMIT 1", (bc_clean,)
+                ).fetchone()
+        if prod:
+            updates.append((
+                prod["barcode"],
+                prod["name"],
+                prod["article"],
+                prod["department"],
+                prod["product_type"],
+                float(prod["lsp"] or 0.0),
+                row["id"],
+            ))
+
+    if updates:
+        with conn:
+            conn.executemany(
+                """
+                UPDATE scan_items
+                SET is_known = 1,
+                    barcode = ?,
+                    product_name = ?,
+                    article = ?,
+                    department = ?,
+                    product_type = ?,
+                    lsp = ?
+                WHERE id = ?
+                """,
+                updates,
+            )
+    conn.close()
+    return len(updates)
 
 def get_meta() -> dict:
     cfg = load_config()
@@ -441,13 +506,13 @@ def sync_from_bot(timeout_version: int = 65) -> dict:
 
     base_url = upload_url.rsplit("/api/", 1)[0]
     try:
-        v_resp = requests.get(f"{base_url}/api/catalog/version", timeout=timeout_version)
+        v_resp = _HTTP.get(f"{base_url}/api/catalog/version", timeout=timeout_version)
         if v_resp.status_code != 200:
             return result
 
         # 1. Sync branches
         try:
-            br_resp = requests.get(f"{base_url}/api/branches", timeout=20)
+            br_resp = _HTTP.get(f"{base_url}/api/branches", timeout=20)
             if br_resp.status_code == 200:
                 br_data = br_resp.json().get("branches")
                 if isinstance(br_data, list) and br_data:
@@ -466,7 +531,7 @@ def sync_from_bot(timeout_version: int = 65) -> dict:
 
         # 2. Sync cleared sessions
         try:
-            cl_resp = requests.get(f"{base_url}/api/cleared-sessions", timeout=20)
+            cl_resp = _HTTP.get(f"{base_url}/api/cleared-sessions", timeout=20)
             if cl_resp.status_code == 200:
                 cl_ids = cl_resp.json().get("session_ids") or []
                 if isinstance(cl_ids, list) and cl_ids:
@@ -477,6 +542,10 @@ def sync_from_bot(timeout_version: int = 65) -> dict:
                             conn_c.execute("DELETE FROM scan_items WHERE session_id = ?", (cid,))
                             cur = conn_c.execute("DELETE FROM sessions WHERE session_id = ?", (cid,))
                             cleared += cur.rowcount
+                            conn_c.execute(
+                                "DELETE FROM app_meta WHERE key = 'last_session_id' AND value = ?",
+                                (cid,),
+                            )
                     conn_c.close()
                     result["cleared_count"] = cleared
         except Exception:
@@ -493,13 +562,15 @@ def sync_from_bot(timeout_version: int = 65) -> dict:
             result["status"] = "up_to_date"
             return result
 
-        dl_resp = requests.get(f"{base_url}/api/catalog/download", timeout=120)
+        dl_resp = _HTTP.get(f"{base_url}/api/catalog/download", timeout=120)
         if dl_resp.status_code != 200:
             return result
         count = import_catalog_tsv_gz(dl_resp.content, remote_ver, meta.get("updated_at", ""))
+        resolved = reconcile_unknown_scans()
         result["status"] = "updated"
         result["count"] = count
         result["version"] = remote_ver
+        result["resolved_unknowns"] = resolved
         return result
     except Exception:
         return result
@@ -517,7 +588,7 @@ def get_taken_letters(branch: str, target_dept: str = "") -> List[dict]:
     if upload_url:
         base_url = upload_url.rsplit("/api/", 1)[0]
         try:
-            r = requests.get(
+            r = _HTTP.get(
                 f"{base_url}/api/taken-letters",
                 params={"branch": branch_clean, "target_dept": tdept},
                 timeout=6,
@@ -536,7 +607,7 @@ def get_taken_letters(branch: str, target_dept: str = "") -> List[dict]:
         """
         SELECT loc_prefix, employee FROM sessions
         WHERE branch = ? AND scan_date = ? AND COALESCE(target_dept, 'Все отделы') = ?
-          AND UPPER(COALESCE(zone, 'ZAL')) = 'ZAL' AND COALESCE(loc_prefix, '') != ''
+          AND COALESCE(loc_prefix, '') != ''
         """,
         (branch_clean, today, tdept),
     ).fetchall()
@@ -569,8 +640,8 @@ def create_session(
         z = "ZAL"
     prefix = re.sub(r"[^A-Za-zА-Яа-я]", "", (loc_prefix or "").strip()).upper()[:2]
     num = max(1, int(loc_num or 1))
-    if z == "ZAL" and not prefix:
-        raise ValueError("Выберите свободную букву для зала.")
+    if not prefix:
+        raise ValueError("Выберите свободную букву локации.")
     shelf = "СКЛАД" if z == "SKLAD" else f"{prefix}-{num}"
     sdate = (scan_date or "").strip() or datetime.now().strftime("%Y-%m-%d")
     tdept = (target_dept or "Все отделы").strip()
@@ -583,7 +654,7 @@ def create_session(
     if upload_url:
         start_url = upload_url.rsplit("/api/", 1)[0] + "/api/session-start"
         try:
-            r = requests.post(
+            r = _HTTP.post(
                 start_url,
                 json={
                     "session_id": sid,
@@ -592,7 +663,7 @@ def create_session(
                     "employee": emp_c,
                     "shelf": shelf,
                     "target_dept": tdept,
-                    "loc_prefix": prefix if z == "ZAL" else "",
+                    "loc_prefix": prefix,
                 },
                 headers={"X-Upload-Secret": cfg.get("upload_secret", "")},
                 timeout=10,
@@ -665,7 +736,7 @@ def delete_session(session_id: str) -> bool:
         upload_url = (cfg.get("cloud_upload_url") or "").strip()
         if upload_url:
             base_url = upload_url.rsplit("/api/", 1)[0]
-            requests.post(
+            _HTTP.post(
                 f"{base_url}/api/session-delete",
                 json={"session_id": session_id},
                 headers={"X-Upload-Secret": cfg.get("upload_secret", "")},
@@ -1059,7 +1130,7 @@ def finish_session(session_id: str) -> dict:
     cloud_message = "Файл сохранён на компьютере (.xlsx и .inv)."
     if upload_url:
         try:
-            resp = requests.post(
+            resp = _HTTP.post(
                 upload_url,
                 json=package,
                 headers={"X-Upload-Secret": cfg.get("upload_secret", "")},
