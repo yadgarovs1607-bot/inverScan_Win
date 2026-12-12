@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from PySide6.QtCore import (
     QAbstractTableModel,
     QDate,
+    QEasingCurve,
     QEvent,
     QItemSelection,
     QItemSelectionModel,
@@ -17,6 +18,7 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -63,7 +65,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 DEPARTMENTS = [
     "FMCG",
@@ -460,6 +462,7 @@ class ExcelScanTableView(QTableView):
     status_hint = Signal(str)
     return_to_barcode = Signal()
     forward_char_to_barcode = Signal(str)
+    undo_requested = Signal()
 
     def __init__(self, model: ScanTableModel, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -746,6 +749,11 @@ class ExcelScanTableView(QTableView):
             self.return_to_barcode.emit()
             return
 
+        # Ctrl+Z: отменить последнее действие в сеансе
+        if ctrl and key == Qt.Key.Key_Z:
+            self.undo_requested.emit()
+            return
+
         # Ctrl+C: копировать 1 или N ячеек
         if ctrl and key == Qt.Key.Key_C:
             self.copy_selection_to_clipboard()
@@ -839,6 +847,7 @@ class BarcodeLineEdit(QLineEdit):
     paste_bulk = Signal(str)
     escape_pressed = Signal()
     clicked_unlock = Signal()
+    undo_requested = Signal()
 
     def mousePressEvent(self, event) -> None:
         self.clicked_unlock.emit()
@@ -851,6 +860,10 @@ class BarcodeLineEdit(QLineEdit):
 
         if key == Qt.Key.Key_Escape:
             self.escape_pressed.emit()
+            return
+
+        if ctrl and key == Qt.Key.Key_Z and not self.text():
+            self.undo_requested.emit()
             return
 
         if ctrl and key == Qt.Key.Key_V:
@@ -868,6 +881,251 @@ class BarcodeLineEdit(QLineEdit):
                 return
 
         super().keyPressEvent(event)
+
+
+
+# =============================================================================
+# Live Last-Scan Banner (280ms smooth flash + Consecutive Streak Counter)
+# =============================================================================
+def compute_live_streak(items: List[dict]) -> Tuple[Optional[dict], float]:
+    """
+    Вычисляет последний отсканированный товар и счётчик подряд идущих сканов
+    одного и того же штрихкода (не меняя строки таблицы).
+    Если между ними попал другой штрихкод — счётчик сбрасывается и начинается с 1.
+    """
+    if not items:
+        return None, 0.0
+    last = items[-1]
+    target_bc = str(last.get("barcode") or "")
+    streak = 0.0
+    for it in reversed(items):
+        if str(it.get("barcode") or "") == target_bc:
+            streak += float(it.get("quantity") or 1.0)
+        else:
+            break
+    return last, streak
+
+
+class LiveScanBanner(QFrame):
+    """
+    Живая лента последнего скана:
+      - Плавная 280ms вспышка (зелёная -> белая для OK, красная для неизвестных,
+        жёлтая для другого отдела)
+      - Крупный жирный счётчик подряд идущих одинаковых сканов (1, 2, 3, 4...)
+      - Кнопка быстрой отмены Ctrl+Z
+    """
+
+    undo_clicked = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("LiveScanBanner")
+        self.setFixedHeight(56)
+
+        self._accent_hex = "#CBD5E1"
+        self._border_hex = "#E2E8F0"
+        self._current_bg = QColor("#FFFFFF")
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 6, 14, 6)
+        lay.setSpacing(12)
+
+        # Left: Product name + barcode/dept subtitle
+        txt_col = QVBoxLayout()
+        txt_col.setContentsMargins(0, 0, 0, 0)
+        txt_col.setSpacing(1)
+
+        self.lbl_title = QLabel("Ожидание сканирования...")
+        self.lbl_title.setStyleSheet(
+            "color: #64748B; font-size: 12.5pt; font-weight: 700; background: transparent;"
+        )
+        self.lbl_sub = QLabel("Последний скан и счётчик повторов появятся здесь")
+        self.lbl_sub.setStyleSheet(
+            "color: #94A3B8; font-size: 8.5pt; font-weight: 500; background: transparent;"
+        )
+        txt_col.addWidget(self.lbl_title)
+        txt_col.addWidget(self.lbl_sub)
+
+        # Right: subtle Ctrl+Z button + crisp bold streak counter
+        self.btn_undo = QPushButton("↶ Ctrl+Z")
+        self.btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_undo.setToolTip("Отменить последнее действие (Ctrl+Z)")
+        self.btn_undo.setFixedHeight(32)
+        self.btn_undo.setEnabled(False)
+        self.btn_undo.setStyleSheet(
+            """
+            QPushButton {
+                background: #F8FAFC;
+                color: #334155;
+                border: 1px solid #CBD5E1;
+                border-radius: 6px;
+                padding: 0 10px;
+                font-size: 8.5pt;
+                font-weight: 600;
+            }
+            QPushButton:hover:enabled {
+                background: #EFF6FF;
+                border-color: #2563EB;
+                color: #1D4ED8;
+            }
+            QPushButton:disabled {
+                color: #CBD5E1;
+                border-color: #E2E8F0;
+                background: transparent;
+            }
+            """
+        )
+        self.btn_undo.clicked.connect(self.undo_clicked.emit)
+
+        self.lbl_streak = QLabel("")
+        self.lbl_streak.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_streak.setMinimumWidth(64)
+        self.lbl_streak.setFixedHeight(40)
+        self.lbl_streak.setVisible(False)
+
+        lay.addLayout(txt_col, 1)
+        lay.addWidget(self.btn_undo)
+        lay.addWidget(self.lbl_streak)
+
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(280)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_value)
+
+        self._apply_frame_style("#FFFFFF")
+
+    def _apply_frame_style(self, bg_hex: str) -> None:
+        self.setStyleSheet(
+            f"""
+            QFrame#LiveScanBanner {{
+                background: {bg_hex};
+                border-top: 1px solid {self._border_hex};
+                border-bottom: 1px solid {self._border_hex};
+                border-left: 5px solid {self._accent_hex};
+                border-right: none;
+            }}
+            """
+        )
+
+    def _on_anim_value(self, val: Any) -> None:
+        if isinstance(val, QColor):
+            self._current_bg = val
+            self._apply_frame_style(val.name())
+
+    def set_undo_enabled(self, enabled: bool, count: int = 0) -> None:
+        self.btn_undo.setEnabled(enabled)
+        if enabled and count > 0:
+            self.btn_undo.setText(f"↶ Ctrl+Z ({count})")
+        else:
+            self.btn_undo.setText("↶ Ctrl+Z")
+
+    def set_idle(self) -> None:
+        self._anim.stop()
+        self._accent_hex = "#CBD5E1"
+        self._border_hex = "#E2E8F0"
+        self.lbl_title.setText("Ожидание сканирования...")
+        self.lbl_title.setStyleSheet(
+            "color: #64748B; font-size: 12.5pt; font-weight: 700; background: transparent;"
+        )
+        self.lbl_sub.setText("Последний скан и счётчик повторов появятся здесь")
+        self.lbl_sub.setStyleSheet(
+            "color: #94A3B8; font-size: 8.5pt; font-weight: 500; background: transparent;"
+        )
+        self.lbl_streak.setVisible(False)
+        self._apply_frame_style("#FFFFFF")
+
+    def show_scan(
+        self,
+        item: dict,
+        streak: float,
+        status: str = "ok",
+        animate: bool = True,
+    ) -> None:
+        """
+        status: 'ok' | 'unknown' | 'wrong_dept'
+        """
+        self._anim.stop()
+
+        bc = str(item.get("barcode") or "")
+        pname = str(item.get("product_name") or "НЕИЗВЕСТНЫЙ ТОВАР")
+        dept = str(item.get("department") or "")
+        loc = str(item.get("location") or "")
+
+        if status == "unknown":
+            self._accent_hex = "#DC2626"
+            self._border_hex = "#FCA5A5"
+            flash_col = QColor("#FCA5A5")
+            rest_col = QColor("#FEF2F2")
+            title_col = "#991B1B"
+            sub_col = "#B91C1C"
+            badge_bg = "#FEE2E2"
+            badge_fg = "#B91C1C"
+            badge_bd = "#F87171"
+            title_text = f"НЕИЗВЕСТНЫЙ ТОВАР  •  {bc}"
+            sub_text = f"Локация: {loc}  •  Нет в базе Дата.xlsx"
+        elif status == "wrong_dept":
+            self._accent_hex = "#D97706"
+            self._border_hex = "#FCD34D"
+            flash_col = QColor("#FDE047")
+            rest_col = QColor("#FEFCE8")
+            title_col = "#92400E"
+            sub_col = "#B45309"
+            badge_bg = "#FEF3C7"
+            badge_fg = "#92400E"
+            badge_bd = "#F59E0B"
+            title_text = f"ДРУГОЙ ОТДЕЛ ({dept})  •  {pname}"
+            sub_text = f"Штрихкод: {bc}  •  Локация: {loc}"
+        else:
+            self._accent_hex = "#16A34A"
+            self._border_hex = "#E2E8F0"
+            flash_col = QColor("#86EFAC")
+            rest_col = QColor("#FFFFFF")
+            title_col = "#0F172A"
+            sub_col = "#475569"
+            badge_bg = "#ECFDF5"
+            badge_fg = "#15803D"
+            badge_bd = "#86EFAC"
+            title_text = pname
+            sub_parts = [f"Штрихкод: {bc}"]
+            if dept:
+                sub_parts.append(dept)
+            if loc:
+                sub_parts.append(loc)
+            sub_text = "  •  ".join(sub_parts)
+
+        self.lbl_title.setText(title_text)
+        self.lbl_title.setStyleSheet(
+            f"color: {title_col}; font-size: 12.5pt; font-weight: 700; background: transparent;"
+        )
+        self.lbl_sub.setText(sub_text)
+        self.lbl_sub.setStyleSheet(
+            f"color: {sub_col}; font-size: 8.5pt; font-weight: 600; background: transparent;"
+        )
+
+        # Bold, clearly legible streak counter (e.g. 1, 2, 3, 4...)
+        s_txt = fmt_qty(streak)
+        self.lbl_streak.setText(s_txt)
+        self.lbl_streak.setVisible(True)
+        self.lbl_streak.setStyleSheet(
+            f"""
+            QLabel {{
+                background: {badge_bg};
+                color: {badge_fg};
+                border: 2px solid {badge_bd};
+                border-radius: 8px;
+                padding: 0 14px;
+                font-size: 20pt;
+                font-weight: 800;
+            }}
+            """
+        )
+
+        if animate:
+            self._anim.setStartValue(flash_col)
+            self._anim.setEndValue(rest_col)
+            self._anim.start()
+        else:
+            self._apply_frame_style(rest_col.name())
 
 
 # =============================================================================
@@ -1148,6 +1406,7 @@ class InverScanWindow(QMainWindow):
 
         self.audio = audio_engine.get_audio()
         self.current_session: Optional[dict] = None
+        self._undo_stack: List[dict] = []
         self.meta: dict = {}
         self.selected_dept: str = DEPARTMENTS[0]
         self.selected_zone: str = "ZAL"
@@ -1483,6 +1742,7 @@ class InverScanWindow(QMainWindow):
         self.inp_barcode.paste_bulk.connect(self._on_bulk_paste)
         self.inp_barcode.escape_pressed.connect(self._unlock_and_focus_barcode)
         self.inp_barcode.clicked_unlock.connect(self.table_view_clear_if_locked)
+        self.inp_barcode.undo_requested.connect(self._on_undo)
 
         self.inp_article = QLineEdit()
         self.inp_article.setPlaceholderText("Артикул")
@@ -1561,6 +1821,11 @@ class InverScanWindow(QMainWindow):
         self._sub_bar.installEventFilter(self)
         lay.addWidget(sub)
 
+        # 2.5 Live Last-Scan Banner (280ms flash + Consecutive Streak Counter)
+        self.live_banner = LiveScanBanner(self)
+        self.live_banner.undo_clicked.connect(self._on_undo)
+        lay.addWidget(self.live_banner)
+
         # 3. Main Virtualized Excel Grid
         self.scan_model = ScanTableModel(self)
         self.table_view = ExcelScanTableView(self.scan_model, self)
@@ -1571,6 +1836,7 @@ class InverScanWindow(QMainWindow):
         self.table_view.status_hint.connect(lambda msg: self._set_scan_status(msg, "#1D4ED8"))
         self.table_view.return_to_barcode.connect(self._unlock_and_focus_barcode)
         self.table_view.forward_char_to_barcode.connect(self._on_forward_char_to_barcode)
+        self.table_view.undo_requested.connect(self._on_undo)
         self.table_view.horizontalHeader().sectionClicked.connect(lambda _idx: self._unlock_and_focus_barcode())
         lay.addWidget(self.table_view, 1)
 
@@ -1590,6 +1856,9 @@ class InverScanWindow(QMainWindow):
 
         sc_esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         sc_esc.activated.connect(self._unlock_and_focus_barcode)
+
+        sc_undo = QShortcut(QKeySequence("Ctrl+Z"), self)
+        sc_undo.activated.connect(self._on_undo)
 
     # =========================================================================
     # Helpers: Alerts & Background Workers
@@ -1653,6 +1922,7 @@ class InverScanWindow(QMainWindow):
             self.scan_model.set_items(items)
             self._refresh_filter_dropdowns()
             self._update_kpis()
+            self._update_live_banner(animate=False)
         except Exception:
             pass
 
@@ -1938,6 +2208,8 @@ class InverScanWindow(QMainWindow):
         self._refresh_filter_dropdowns()
         self._update_kpis()
 
+        self._undo_stack.clear()
+        self._update_live_banner(animate=False)
         self.stack.setCurrentWidget(self.page_session)
         self._scroll_to_bottom()
         self._set_scan_status("Готов к сканированию")
@@ -1945,6 +2217,9 @@ class InverScanWindow(QMainWindow):
 
     def _go_home(self) -> None:
         self.current_session = None
+        self._undo_stack.clear()
+        self.live_banner.set_idle()
+        self.live_banner.set_undo_enabled(False, 0)
         self.lbl_session_pill.setVisible(False)
         self.btn_home.setVisible(False)
         self.btn_finish.setVisible(False)
@@ -2094,8 +2369,10 @@ class InverScanWindow(QMainWindow):
             return
 
         self.scan_model.append_item(item)
+        self._push_undo({"type": "add", "items": [dict(item)]})
         self._refresh_filter_dropdowns()
         self._update_kpis()
+        self._update_live_banner(animate=True)
         self._scroll_to_bottom()
 
         if item["is_known"]:
@@ -2133,8 +2410,10 @@ class InverScanWindow(QMainWindow):
             return
 
         self.scan_model.append_item(item)
+        self._push_undo({"type": "add", "items": [dict(item)]})
         self._refresh_filter_dropdowns()
         self._update_kpis()
+        self._update_live_banner(animate=True)
         self._scroll_to_bottom()
         self.audio.play_ok()
         self._set_scan_status(f"По артикулу: {item['product_name']}", "#15803D")
@@ -2154,8 +2433,11 @@ class InverScanWindow(QMainWindow):
             return
 
         self.scan_model.append_items_bulk(created)
+        if created:
+            self._push_undo({"type": "add", "items": [dict(x) for x in created]})
         self._refresh_filter_dropdowns()
         self._update_kpis()
+        self._update_live_banner(animate=True)
         self._scroll_to_bottom()
         if unk > 0:
             self.audio.play_error()
@@ -2168,6 +2450,11 @@ class InverScanWindow(QMainWindow):
     def _on_qty_committed(self, item_id: int, new_qty: float, move_dir: int) -> None:
         if not self.current_session:
             return
+        old_qty = None
+        for it in self.scan_model.all_items():
+            if it["id"] == item_id:
+                old_qty = float(it.get("quantity") or 1.0)
+                break
         try:
             saved = core_engine.update_scan_qty(self.current_session["session_id"], item_id, new_qty)
         except Exception as exc:
@@ -2176,7 +2463,10 @@ class InverScanWindow(QMainWindow):
             return
 
         row_idx = self.scan_model.update_item_qty(item_id, saved)
+        if old_qty is not None and abs(old_qty - saved) > 1e-9:
+            self._push_undo({"type": "qty", "item_id": item_id, "old_qty": old_qty, "new_qty": saved})
         self._update_kpis()
+        self._update_live_banner(animate=False)
         self._set_scan_status(f"Количество обновлено: {fmt_qty(saved)}", "#15803D")
 
         if move_dir == 0:
@@ -2222,12 +2512,99 @@ class InverScanWindow(QMainWindow):
             if ans != QMessageBox.StandardButton.Yes:
                 return
 
+        id_set = set(ids)
+        deleted_snapshots = [dict(it) for it in self.scan_model.all_items() if it["id"] in id_set]
         core_engine.delete_scan_items(self.current_session["session_id"], ids)
-        self.scan_model.remove_item_ids(set(ids))
+        self.scan_model.remove_item_ids(id_set)
+        if deleted_snapshots:
+            self._push_undo({"type": "delete", "items": deleted_snapshots})
         self.table_view.clear_excel_selection()
         self._refresh_filter_dropdowns()
         self._update_kpis()
-        self._set_scan_status(f"Удалено строк: {len(ids)}", "#475569")
+        self._update_live_banner(animate=False)
+        self._set_scan_status(f"Удалено строк: {len(ids)} (Ctrl+Z — вернуть)", "#475569")
+        self.inp_barcode.setFocus()
+
+    # --- Live Banner & Magic Ctrl+Z Undo ---
+    def _push_undo(self, action: dict) -> None:
+        self._undo_stack.append(action)
+        if len(self._undo_stack) > 50:
+            self._undo_stack = self._undo_stack[-50:]
+        self.live_banner.set_undo_enabled(bool(self._undo_stack), len(self._undo_stack))
+
+    def _update_live_banner(self, animate: bool = False) -> None:
+        if not self.current_session:
+            self.live_banner.set_idle()
+            self.live_banner.set_undo_enabled(False, 0)
+            return
+        self.live_banner.set_undo_enabled(bool(self._undo_stack), len(self._undo_stack))
+        last, streak = compute_live_streak(self.scan_model.all_items())
+        if not last:
+            self.live_banner.set_idle()
+            return
+        if not last.get("is_known"):
+            status = "unknown"
+        elif core_engine.is_dept_mismatch(
+            self.current_session.get("target_dept", ""),
+            last.get("department", ""),
+            True,
+        ):
+            status = "wrong_dept"
+        else:
+            status = "ok"
+        self.live_banner.show_scan(last, streak, status=status, animate=animate)
+
+    def _on_undo(self) -> None:
+        if not self.current_session or self.stack.currentWidget() != self.page_session:
+            return
+        if not self._undo_stack:
+            self._set_scan_status("Нет действий для отмены", "#64748B")
+            return
+
+        action = self._undo_stack.pop()
+        sid = self.current_session["session_id"]
+        atype = action.get("type")
+
+        try:
+            if atype == "add":
+                items = action.get("items") or []
+                ids = [int(it["id"]) for it in items if it.get("id") is not None]
+                if ids:
+                    core_engine.delete_scan_items(sid, ids)
+                    self.scan_model.remove_item_ids(set(ids))
+                    self.table_view.clear_excel_selection()
+                    self._refresh_filter_dropdowns()
+                    self._update_kpis()
+                    self._update_live_banner(animate=False)
+                    if len(ids) == 1:
+                        bc = items[0].get("barcode", "")
+                        self._set_scan_status(f"Отменён последний скан (Ctrl+Z): {bc}", "#1D4ED8")
+                    else:
+                        self._set_scan_status(f"Отменена вставка строк (Ctrl+Z): {len(ids)} шт.", "#1D4ED8")
+            elif atype == "qty":
+                item_id = int(action["item_id"])
+                old_qty = float(action["old_qty"])
+                saved = core_engine.update_scan_qty(sid, item_id, old_qty)
+                self.scan_model.update_item_qty(item_id, saved)
+                self._update_kpis()
+                self._update_live_banner(animate=False)
+                self._set_scan_status(f"Возвращено количество (Ctrl+Z): {fmt_qty(saved)}", "#1D4ED8")
+            elif atype == "delete":
+                items = action.get("items") or []
+                if items:
+                    core_engine.restore_scan_items(sid, items)
+                    _sess, all_items = core_engine.get_session(sid)
+                    self.scan_model.set_items(all_items)
+                    self._refresh_filter_dropdowns()
+                    self._update_kpis()
+                    self._update_live_banner(animate=False)
+                    self._scroll_to_bottom()
+                    self._set_scan_status(f"Восстановлено строк (Ctrl+Z): {len(items)} шт.", "#1D4ED8")
+        except Exception as exc:
+            self.audio.play_error()
+            self._set_scan_status(f"Не удалось отменить: {exc}", "#B91C1C")
+
+        self.live_banner.set_undo_enabled(bool(self._undo_stack), len(self._undo_stack))
         self.inp_barcode.setFocus()
 
     # --- Filters & KPIs ---

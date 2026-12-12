@@ -155,18 +155,37 @@ def clean_barcode(raw) -> str:
     return re.sub(r"\s+", "", text)
 
 
+_RU_TO_EN_TABLE = str.maketrans(
+    "йцукенгшщзхъфывапролджэячсмитьбюЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮёЁ",
+    "qwertyuiop[]asdfghjkl;'zxcvbnm,.QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>`~",
+)
+
+
+def normalize_scanner_layout(raw: str) -> str:
+    """Автоматически исправляет код со сканера при включённой русской раскладке (RU -> EN)."""
+    text = re.sub(r"\s+", "", str(raw or "")).strip()
+    if not text:
+        return ""
+    if re.search(r"[А-Яа-яЁё]", text):
+        return text.translate(_RU_TO_EN_TABLE)
+    return text
+
+
 def parse_pack_qr_candidates(raw: str) -> List[str]:
     """
     Парсит QR-код упаковки: L<артикул>801..802..803...
+    Автоматически исправляет русскую раскладку (например ДС14908ЬС001801 -> LC14908MC001801).
     Примеры:
       LC14908MC001801 -> ['C14908MC001', 'C14908MC001801']
       L00014802       -> ['00014', '00014802']
     """
-    text = re.sub(r"\s+", "", str(raw or "")).strip()
-    if len(text) < 5:
+    raw_clean = re.sub(r"\s+", "", str(raw or "")).strip()
+    if len(raw_clean) < 5:
         return []
+    text = normalize_scanner_layout(raw_clean)
     first = text[0].upper()
-    if first not in ("L", "Л"):
+    # Поддержка и RU-раскладки (Д -> L), и ручного ввода кириллической 'Л'
+    if first != "L" and raw_clean[0].upper() != "Л":
         return []
     body = text[1:]
     cands: List[str] = []
@@ -795,7 +814,8 @@ def change_location(session_id: str, action: str, prefix: Optional[str] = None) 
 
 def add_scan(session_id: str, raw_barcode: str, quantity: float = 1.0) -> Tuple[dict, str]:
     cfg = load_config()
-    raw_input = re.sub(r"\s+", "", str(raw_barcode or "")).strip()
+    raw_orig = re.sub(r"\s+", "", str(raw_barcode or "")).strip()
+    raw_input = normalize_scanner_layout(raw_orig)
     if not raw_input:
         raise ValueError("Введён пустой код.")
     if quantity <= 0 or quantity > cfg["max_single_qty"]:
@@ -823,6 +843,8 @@ def add_scan(session_id: str, raw_barcode: str, quantity: float = 1.0) -> Tuple[
             prod = conn.execute("SELECT * FROM products WHERE barcode = ?", (bc,)).fetchone()
         if not prod:
             prod = conn.execute("SELECT * FROM products WHERE LOWER(article) = LOWER(?) LIMIT 1", (bc,)).fetchone()
+            if not prod and raw_orig != raw_input:
+                prod = conn.execute("SELECT * FROM products WHERE LOWER(article) = LOWER(?) LIMIT 1", (raw_orig,)).fetchone()
             if prod:
                 matched_via = "article"
                 bc = prod["barcode"]
@@ -876,6 +898,10 @@ def add_scan_by_article(session_id: str, raw_article: str, quantity: float = 1.0
         conn.close()
         raise ValueError("Сеанс не найден.")
     prod = conn.execute("SELECT * FROM products WHERE LOWER(article) = LOWER(?) LIMIT 1", (art,)).fetchone()
+    if not prod:
+        art_norm = normalize_scanner_layout(art)
+        if art_norm and art_norm != art:
+            prod = conn.execute("SELECT * FROM products WHERE LOWER(article) = LOWER(?) LIMIT 1", (art_norm,)).fetchone()
     if not prod:
         conn.close()
         raise ValueError(f"Артикул '{art}' не найден в базе!")
@@ -940,7 +966,7 @@ def add_scan_bulk(session_id: str, pairs: List[Tuple[str, float]]) -> Tuple[List
     unknown_cnt = 0
     with conn:
         for raw_bc, raw_qty in pairs:
-            text = re.sub(r"\s+", "", str(raw_bc or "")).strip()
+            text = normalize_scanner_layout(raw_bc)
             if not text:
                 continue
             qty = min(max(0.001, float(raw_qty or 1.0)), float(cfg["max_single_qty"]))
@@ -1027,6 +1053,43 @@ def delete_scan_items(session_id: str, item_ids: List[int]) -> int:
             deleted += cur.rowcount
     conn.close()
     return deleted
+
+
+def restore_scan_items(session_id: str, items: List[dict]) -> List[dict]:
+    """Восстанавливает ранее удалённые строки сканирования (для отмены Ctrl+Z)."""
+    if not items:
+        return []
+    conn = get_db()
+    restored: List[dict] = []
+    with conn:
+        for it in items:
+            item_id = it.get("id")
+            if item_id is not None:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO scan_items (
+                        id, session_id, location, barcode, quantity, is_known,
+                        product_name, article, department, product_type, lsp, scanned_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(item_id),
+                        session_id,
+                        str(it.get("location") or ""),
+                        str(it.get("barcode") or ""),
+                        float(it.get("quantity") or 1.0),
+                        int(it.get("is_known") or 0),
+                        str(it.get("product_name") or ""),
+                        str(it.get("article") or ""),
+                        str(it.get("department") or ""),
+                        str(it.get("product_type") or ""),
+                        float(it.get("lsp") or 0.0),
+                        str(it.get("scanned_at") or datetime.now().isoformat(timespec="seconds")),
+                    ),
+                )
+                restored.append(dict(it))
+    conn.close()
+    return restored
 
 
 def save_silent_xlsx_backup(package: dict, target_dir: Path, base_name: str) -> Optional[Path]:
