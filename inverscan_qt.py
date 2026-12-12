@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDateEdit,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -1002,6 +1003,22 @@ QPushButton#DangerBtn {
 QPushButton#DangerBtn:hover {
     background-color: #FECACA;
 }
+QPushButton#InfoBtn {
+    background-color: #F1F5F9;
+    color: #475569;
+    border: 1px solid #CBD5E1;
+    border-radius: 13px;
+    font-family: "Georgia", "Segoe UI", serif;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 10pt;
+    padding: 0px;
+}
+QPushButton#InfoBtn:hover {
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+    border-color: #93C5FD;
+}
 QPushButton#ToggleBtn {
     background-color: #FFFFFF;
     color: #334155;
@@ -1209,6 +1226,14 @@ class InverScanWindow(QMainWindow):
         h_lay.addWidget(self.btn_load_data)
         h_lay.addWidget(self.btn_home)
         h_lay.addWidget(self.btn_finish)
+
+        self.btn_about = QPushButton("i")
+        self.btn_about.setObjectName("InfoBtn")
+        self.btn_about.setFixedSize(26, 26)
+        self.btn_about.setToolTip("О программе")
+        self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_about.clicked.connect(self._show_about_dialog)
+        h_lay.addWidget(self.btn_about)
         self._top_header = header
         self._top_header.installEventFilter(self)
         main_lay.addWidget(header)
@@ -2291,6 +2316,84 @@ class InverScanWindow(QMainWindow):
             self._show_alert(f"Ошибка отправки: {err}", "danger")
 
         self._start_worker(core_engine.finish_session, _ok, _err, sid)
+
+    def _show_about_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("О программе — InverScan")
+        dlg.setFixedSize(430, 275)
+        dlg.setStyleSheet(
+            "QDialog { background-color: #FFFFFF; }"
+            "QLabel { color: #0F172A; font-family: 'Segoe UI', Arial, sans-serif; }"
+        )
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+
+        # Header row: IS badge + Title + Version
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        badge = QLabel("IS")
+        badge.setFixedSize(44, 44)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setStyleSheet(
+            "background-color: #107C41; color: #FFFFFF; font-size: 16pt; "
+            "font-weight: 700; border-radius: 10px;"
+        )
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        lbl_t = QLabel(f"InverScan  v{APP_VERSION}")
+        lbl_t.setStyleSheet("font-size: 13pt; font-weight: 700; color: #0F172A;")
+        lbl_sub = QLabel("Система инвентаризации и учёта товаров")
+        lbl_sub.setStyleSheet("font-size: 9pt; color: #64748B;")
+        title_col.addWidget(lbl_t)
+        title_col.addWidget(lbl_sub)
+        top.addWidget(badge)
+        top.addLayout(title_col, 1)
+        lay.addLayout(top)
+
+        # Author & Intellectual Property Card
+        card = QFrame()
+        card.setStyleSheet(
+            "QFrame { background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; }"
+        )
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(14, 12, 14, 12)
+        c_lay.setSpacing(6)
+
+        lbl_dev = QLabel("Разработчик и автор проекта:")
+        lbl_dev.setStyleSheet("font-size: 8.5pt; color: #64748B; font-weight: 600; border: none;")
+
+        lbl_author = QLabel("Старший аудитор — Джураев Сардор")
+        lbl_author.setStyleSheet("font-size: 10.5pt; color: #0F172A; font-weight: 700; border: none;")
+
+        lbl_ip = QLabel("© 2026 Джураев Сардор. Интеллектуальная собственность.")
+        lbl_ip.setStyleSheet("font-size: 8.5pt; color: #334155; border: none;")
+
+        lbl_tech = QLabel("Native Desktop (Qt6 / SQLite WAL)  •  Cloud Sync")
+        lbl_tech.setStyleSheet("font-size: 8pt; color: #64748B; border: none;")
+
+        c_lay.addWidget(lbl_dev)
+        c_lay.addWidget(lbl_author)
+        c_lay.addSpacing(2)
+        c_lay.addWidget(lbl_ip)
+        c_lay.addWidget(lbl_tech)
+        lay.addWidget(card)
+
+        lay.addStretch(1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_ok = QPushButton("Закрыть")
+        btn_ok.setObjectName("PrimaryBlue")
+        btn_ok.setFixedWidth(100)
+        btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_ok.clicked.connect(dlg.accept)
+        btn_row.addWidget(btn_ok)
+        lay.addLayout(btn_row)
+
+        dlg.exec()
+        if self.stack.currentWidget() is self.page_session:
+            self.inp_barcode.setFocus()
 
     def closeEvent(self, event) -> None:
         # Тихое автосохранение активного сеанса перед закрытием окна
