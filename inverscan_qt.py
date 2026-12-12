@@ -458,6 +458,7 @@ class ExcelScanTableView(QTableView):
     selection_state_changed = Signal(int, bool)  # selected_cells_count, is_locked
     status_hint = Signal(str)
     return_to_barcode = Signal()
+    forward_char_to_barcode = Signal(str)
 
     def __init__(self, model: ScanTableModel, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -558,7 +559,11 @@ class ExcelScanTableView(QTableView):
             )
         else:
             self.setCurrentIndex(idx)
-        self.scrollTo(idx, QAbstractItemView.ScrollHint.EnsureVisible)
+        if row == real_n - 1:
+            bot_spacer = self.scan_model.index(self.scan_model.rowCount() - 1, col)
+            self.scrollTo(bot_spacer, QAbstractItemView.ScrollHint.PositionAtBottom)
+        else:
+            self.scrollTo(idx, QAbstractItemView.ScrollHint.EnsureVisible)
         self.viewport().update()
 
     def _select_rect(self, r1: int, c1: int, r2: int, c2: int, cur_row: int, cur_col: int) -> None:
@@ -582,7 +587,11 @@ class ExcelScanTableView(QTableView):
                 )
         cur_idx = self.scan_model.index(cur_row, cur_col)
         sm.setCurrentIndex(cur_idx, QItemSelectionModel.SelectionFlag.Current)
-        self.scrollTo(cur_idx, QAbstractItemView.ScrollHint.EnsureVisible)
+        if cur_row == real_n - 1:
+            bot_spacer = self.scan_model.index(self.scan_model.rowCount() - 1, cur_col)
+            self.scrollTo(bot_spacer, QAbstractItemView.ScrollHint.PositionAtBottom)
+        else:
+            self.scrollTo(cur_idx, QAbstractItemView.ScrollHint.EnsureVisible)
         self.viewport().update()
 
     def _on_selection_changed(self, *_args: Any) -> None:
@@ -595,6 +604,7 @@ class ExcelScanTableView(QTableView):
         idx = self.indexAt(event.position().toPoint())
         if not idx.isValid() or idx.row() >= self.scan_model.real_row_count():
             self.clear_excel_selection()
+            self.return_to_barcode.emit()
             return
         target_col = idx.column() if idx.column() in EXCEL_COLS else COL_BC
         target_row = idx.row()
@@ -801,9 +811,16 @@ class ExcelScanTableView(QTableView):
 
         # Мгновенная замена цифры на ячейке Кол-во (без Backspace!)
         txt = event.text()
-        if not ctrl and cur_col == COL_QTY and txt and txt in "0123456789.,":
-            self._start_inline_qty_edit(cur_row, initial_text=txt.replace(",", "."))
-            return
+        if not ctrl and txt and txt.isprintable():
+            if self.is_scanner_locked():
+                self.status_hint.emit("Сканер заблокирован (выделено несколько ячеек). Нажмите Esc или кликните в Штрихкод.")
+                return
+            if cur_col == COL_QTY and txt in "0123456789.,":
+                self._start_inline_qty_edit(cur_row, initial_text=txt.replace(",", "."))
+                return
+            if cur_col == COL_BC:
+                self.forward_char_to_barcode.emit(txt)
+                return
 
         if key == Qt.Key.Key_Backspace and cur_col == COL_QTY:
             self._start_inline_qty_edit(cur_row, initial_text="")
@@ -1038,6 +1055,11 @@ QLineEdit#BarcodeInput:focus {
     border: 2px solid #107C41;
     background-color: #F0FDF4;
 }
+QLineEdit#BarcodeInput[locked="true"] {
+    border: 1.5px solid #94A3B8;
+    background-color: #E2E8F0;
+    color: #64748B;
+}
 
 /* Toolbar & KPI */
 QFrame#RibbonBar {
@@ -1187,6 +1209,8 @@ class InverScanWindow(QMainWindow):
         h_lay.addWidget(self.btn_load_data)
         h_lay.addWidget(self.btn_home)
         h_lay.addWidget(self.btn_finish)
+        self._top_header = header
+        self._top_header.installEventFilter(self)
         main_lay.addWidget(header)
 
         # 2. Non-blocking Alert Banner
@@ -1462,6 +1486,8 @@ class InverScanWindow(QMainWindow):
         r_lay.addWidget(self.kpi_rows)
         r_lay.addWidget(self.kpi_unk)
         r_lay.addWidget(self.kpi_lsp)
+        self._ribbon_bar = ribbon
+        self._ribbon_bar.installEventFilter(self)
         lay.addWidget(ribbon)
 
         # 2. Sub-bar (Status + Bulk Delete + Filters + Search)
@@ -1506,6 +1532,8 @@ class InverScanWindow(QMainWindow):
         s_lay.addWidget(self.cmb_filter_dept)
         s_lay.addWidget(self.inp_search)
         s_lay.addWidget(btn_clear_search)
+        self._sub_bar = sub
+        self._sub_bar.installEventFilter(self)
         lay.addWidget(sub)
 
         # 3. Main Virtualized Excel Grid
@@ -1517,6 +1545,8 @@ class InverScanWindow(QMainWindow):
         self.table_view.selection_state_changed.connect(self._on_table_selection_changed)
         self.table_view.status_hint.connect(lambda msg: self._set_scan_status(msg, "#1D4ED8"))
         self.table_view.return_to_barcode.connect(self._unlock_and_focus_barcode)
+        self.table_view.forward_char_to_barcode.connect(self._on_forward_char_to_barcode)
+        self.table_view.horizontalHeader().sectionClicked.connect(lambda _idx: self._unlock_and_focus_barcode())
         lay.addWidget(self.table_view, 1)
 
         return page
@@ -1950,10 +1980,33 @@ class InverScanWindow(QMainWindow):
             self.inp_search.setFocus()
             self.inp_search.selectAll()
 
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and hasattr(self, "stack")
+            and self.stack.currentWidget() is self.page_session
+            and obj in (getattr(self, "_top_header", None), getattr(self, "_ribbon_bar", None), getattr(self, "_sub_bar", None))
+        ):
+            self._unlock_and_focus_barcode()
+        return super().eventFilter(obj, event)
+
+    def _on_forward_char_to_barcode(self, ch: str) -> None:
+        self.table_view.clear_excel_selection()
+        self.inp_barcode.setFocus()
+        self.inp_barcode.setText(self.inp_barcode.text() + ch)
+        self.inp_barcode.setCursorPosition(len(self.inp_barcode.text()))
+
     def table_view_clear_if_locked(self) -> None:
-        if hasattr(self, "table_view") and self.table_view.is_scanner_locked():
+        if hasattr(self, "table_view"):
             self.table_view.clear_excel_selection()
+            self._set_barcode_locked_visual(False)
             self._set_scan_status("Готов к сканированию")
+
+    def _set_barcode_locked_visual(self, locked: bool) -> None:
+        self.inp_barcode.setProperty("locked", "true" if locked else "false")
+        self.inp_barcode.setPlaceholderText("Заблокировано (Esc или клик)" if locked else "Штрихкод")
+        self.inp_barcode.style().unpolish(self.inp_barcode)
+        self.inp_barcode.style().polish(self.inp_barcode)
 
     def _unlock_and_focus_barcode(self) -> None:
         if self.stack.currentWidget() is self.page_session:
@@ -2116,11 +2169,14 @@ class InverScanWindow(QMainWindow):
         else:
             self.btn_bulk_del.setVisible(False)
 
+        self._set_barcode_locked_visual(is_locked)
         if is_locked:
             self._set_scan_status(
-                f"Выделено ячеек: {cell_count} (Ctrl+C — копировать, Delete — удалить, Esc — вернуться к сканеру)",
+                f"Выделено ячеек: {cell_count} (Ctrl+C — копировать, Delete — удалить, Esc или клик в Штрихкод — разблокировать)",
                 "#B45309",
             )
+        elif cell_count == 1:
+            self._set_scan_status("Готов к сканированию")
 
     def _on_bulk_delete_btn(self) -> None:
         ids = self.table_view.selected_row_ids()
