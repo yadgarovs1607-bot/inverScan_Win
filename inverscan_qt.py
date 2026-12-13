@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 
 DEPARTMENTS = [
     "FMCG",
@@ -1605,6 +1605,8 @@ class InverScanWindow(QMainWindow):
         self._sync_in_progress: bool = False
         self._live_sync_in_progress: bool = False
         self._remote_locked: bool = False
+        self._current_admin_msg_id: int = 0
+        self._last_dismissed_msg_id: int = 0
         self._force_uploading: bool = False
         self._last_scan_ts: float = 0.0
         self._synced_session_id: Optional[str] = None
@@ -1909,6 +1911,31 @@ class InverScanWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
+        # 0. Dismissible Admin Message Banner (from InverScan Control)
+        self.admin_msg_frame = QFrame()
+        self.admin_msg_frame.setStyleSheet(
+            "QFrame { background: #FEF2F2; border-bottom: 2px solid #DC2626; }"
+        )
+        self.admin_msg_frame.setVisible(False)
+        am_lay = QHBoxLayout(self.admin_msg_frame)
+        am_lay.setContentsMargins(14, 8, 14, 8)
+        am_lay.setSpacing(10)
+        self.lbl_admin_msg = QLabel("")
+        self.lbl_admin_msg.setWordWrap(True)
+        self.lbl_admin_msg.setStyleSheet("color: #991B1B; font-size: 10.5pt; font-weight: 700; border: none;")
+        self.btn_close_admin_msg = QPushButton("✕")
+        self.btn_close_admin_msg.setFixedSize(28, 28)
+        self.btn_close_admin_msg.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_admin_msg.setToolTip("Закрыть сообщение")
+        self.btn_close_admin_msg.setStyleSheet(
+            "QPushButton { background: #DC2626; color: #FFFFFF; border: none; border-radius: 6px; font-weight: 800; }"
+            "QPushButton:hover { background: #B91C1C; }"
+        )
+        self.btn_close_admin_msg.clicked.connect(self._dismiss_admin_msg)
+        am_lay.addWidget(self.lbl_admin_msg, 1)
+        am_lay.addWidget(self.btn_close_admin_msg)
+        lay.addWidget(self.admin_msg_frame)
+
         # 1. Office Ribbon Toolbar
         ribbon = QFrame()
         ribbon.setObjectName("RibbonBar")
@@ -2124,6 +2151,12 @@ class InverScanWindow(QMainWindow):
 
         self._start_worker(core_engine.sync_from_bot, _done, _err, timeout_version=timeout_version)
 
+    def _dismiss_admin_msg(self) -> None:
+        self._last_dismissed_msg_id = max(self._last_dismissed_msg_id, self._current_admin_msg_id)
+        self.admin_msg_frame.setVisible(False)
+        if self.current_session and self.stack.currentWidget() == self.page_session and not self._remote_locked:
+            self.inp_barcode.setFocus()
+
     def _set_remote_locked(self, locked: bool) -> None:
         self._remote_locked = bool(locked)
         if locked:
@@ -2223,6 +2256,16 @@ class InverScanWindow(QMainWindow):
                 self._set_remote_locked(locked)
             if res.get("force_upload") and not self._force_uploading:
                 self._run_forced_upload()
+            a_msg = str(res.get("admin_msg") or "").strip()
+            a_mid = int(res.get("admin_msg_id") or 0)
+            if a_msg and a_mid > self._last_dismissed_msg_id and a_mid != self._current_admin_msg_id:
+                self._current_admin_msg_id = a_mid
+                self.lbl_admin_msg.setText(f"💬 Сообщение от старшего аудитора: {a_msg}")
+                self.admin_msg_frame.setVisible(True)
+                try:
+                    QApplication.beep()
+                except Exception:
+                    pass
 
         def _err(_e: str) -> None:
             self._live_sync_in_progress = False
