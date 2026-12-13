@@ -1,5 +1,5 @@
 #define MyAppName "InverScan"
-#define MyAppVersion "2.5.1"
+#define MyAppVersion "2.6.0"
 #define MyAppPublisher "Djurayev Sardor (Senior Auditor)"
 #define MyAppExeName "InverScan.exe"
 

@@ -711,17 +711,21 @@ def create_session(
                 headers={"X-Upload-Secret": cfg.get("upload_secret", "")},
                 timeout=10,
             )
-            if r.status_code == 409:
-                err_msg = "Эта буква уже занята другим сотрудником!"
+            if r.status_code in (403, 409):
+                err_msg = "Доступ закрыт: филиал не открыт в InverScan Control или буква уже занята."
                 try:
                     err_msg = r.json().get("error") or err_msg
                 except Exception:
                     pass
                 raise PermissionError(err_msg)
+            if r.status_code >= 400:
+                raise PermissionError(f"Сервер отклонил запуск сеанса (HTTP {r.status_code}).")
         except PermissionError:
             raise
         except Exception:
-            pass
+            raise PermissionError(
+                "Нет связи с сервером: для начала сеанса требуется подключение к интернету и открытый доступ по филиалу в InverScan Control."
+            )
 
     conn = get_db()
     with conn:

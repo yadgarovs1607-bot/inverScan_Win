@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.5.1"
+APP_VERSION = "2.6.0"
 
 DEPARTMENTS = [
     "FMCG",
@@ -3163,7 +3163,7 @@ class InverScanWindow(QMainWindow):
     def _show_about_dialog(self) -> None:
         dlg = QDialog(self)
         dlg.setWindowTitle("О программе — InverScan")
-        dlg.setFixedSize(430, 275)
+        dlg.setFixedSize(420, 235)
         dlg.setStyleSheet(
             "QDialog { background-color: #FFFFFF; }"
             "QLabel { color: #0F172A; font-family: 'Segoe UI', Arial, sans-serif; }"
@@ -3194,7 +3194,7 @@ class InverScanWindow(QMainWindow):
         top.addLayout(title_col, 1)
         lay.addLayout(top)
 
-        # Author & Intellectual Property Card
+        # Info Card
         card = QFrame()
         card.setStyleSheet(
             "QFrame { background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; }"
@@ -3203,23 +3203,14 @@ class InverScanWindow(QMainWindow):
         c_lay.setContentsMargins(14, 12, 14, 12)
         c_lay.setSpacing(6)
 
-        lbl_dev = QLabel("Разработчик и автор проекта:")
-        lbl_dev.setStyleSheet("font-size: 8.5pt; color: #64748B; font-weight: 600; border: none;")
-
-        lbl_author = QLabel("Старший аудитор — Джураев Сардор")
-        lbl_author.setStyleSheet("font-size: 10.5pt; color: #0F172A; font-weight: 700; border: none;")
-
-        lbl_ip = QLabel("© 2026 Джураев Сардор. Интеллектуальная собственность.")
-        lbl_ip.setStyleSheet("font-size: 8.5pt; color: #334155; border: none;")
-
         lbl_tech = QLabel("Native Desktop (Qt6 / SQLite WAL)  •  Cloud Sync")
-        lbl_tech.setStyleSheet("font-size: 8pt; color: #64748B; border: none;")
+        lbl_tech.setStyleSheet("font-size: 8.5pt; color: #334155; border: none;")
 
-        c_lay.addWidget(lbl_dev)
-        c_lay.addWidget(lbl_author)
-        c_lay.addSpacing(2)
-        c_lay.addWidget(lbl_ip)
+        lbl_author = QLabel("Автор: Джураев Сардор  •  © 2026")
+        lbl_author.setStyleSheet("font-size: 8pt; color: #64748B; border: none;")
+
         c_lay.addWidget(lbl_tech)
+        c_lay.addWidget(lbl_author)
         lay.addWidget(card)
 
         lay.addStretch(1)
