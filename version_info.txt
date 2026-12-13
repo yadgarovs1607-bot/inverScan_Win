@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 5, 0, 0),
-    prodvers=(2, 5, 0, 0),
+    filevers=(2, 5, 1, 0),
+    prodvers=(2, 5, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
           [
             StringStruct(u'CompanyName', u'Djurayev Sardor (Senior Auditor)'),
             StringStruct(u'FileDescription', u'InverScan Retail Inventory Scanner'),
-            StringStruct(u'FileVersion', u'2.5.0.0'),
+            StringStruct(u'FileVersion', u'2.5.1.0'),
             StringStruct(u'InternalName', u'InverScan'),
             StringStruct(u'LegalCopyright', u'(c) 2026 Djurayev Sardor. All rights reserved.'),
             StringStruct(u'OriginalFilename', u'InverScan.exe'),
             StringStruct(u'ProductName', u'InverScan'),
-            StringStruct(u'ProductVersion', u'2.5.0.0')
+            StringStruct(u'ProductVersion', u'2.5.1.0')
           ]
         )
       ]

@@ -1283,6 +1283,7 @@ def send_live_heartbeat(
 
     sess, items = get_session(session_id)
     total_qty = sum(float(it.get("quantity") or 0.0) for it in items)
+    total_lsp = sum(float(it.get("quantity") or 0.0) * float(it.get("lsp") or 0.0) for it in items)
     unk_rows = sum(1 for it in items if not it.get("is_known"))
 
     payload = {
@@ -1294,6 +1295,7 @@ def send_live_heartbeat(
         "shelf": sess.get("shelf") or "",
         "employee": sess.get("employee") or "",
         "total_qty": total_qty,
+        "total_lsp": total_lsp,
         "total_rows": len(items),
         "unknown_rows": unk_rows,
         "last_scan_at": float(last_scan_at or 0.0),

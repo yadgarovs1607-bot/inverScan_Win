@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.5.1"
 
 DEPARTMENTS = [
     "FMCG",
