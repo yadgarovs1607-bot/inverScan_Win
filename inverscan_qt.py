@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 DEPARTMENTS = [
     "FMCG",
@@ -1669,7 +1669,7 @@ class InverScanWindow(QMainWindow):
         self.btn_home.setVisible(False)
         self.btn_home.clicked.connect(self._go_home)
 
-        self.btn_finish = QPushButton("Сохранить и отправить")
+        self.btn_finish = QPushButton("Закончить пересчёт")
         self.btn_finish.setObjectName("ExcelGreen")
         self.btn_finish.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_finish.setVisible(False)
@@ -2126,14 +2126,37 @@ class InverScanWindow(QMainWindow):
 
     def _set_remote_locked(self, locked: bool) -> None:
         self._remote_locked = bool(locked)
-        self.inp_barcode.setEnabled(not locked)
-        self.inp_article.setEnabled(not locked)
         if locked:
-            self._show_alert("🔒 Сеанс временно заблокирован старшим аудитором (InverScan Control).", "danger", auto_hide_ms=0)
+            try:
+                self.table_view._close_inline_editor(commit=False)
+            except Exception:
+                pass
+        enabled = not locked
+        for w in (
+            self.inp_barcode,
+            self.inp_article,
+            self.btn_finish,
+            self.btn_bulk_del,
+            self.btn_prev_loc,
+            self.btn_next_loc,
+            self.btn_toggle_zone,
+            self.table_view,
+        ):
+            try:
+                w.setEnabled(enabled)
+            except Exception:
+                pass
+        try:
+            self.scan_banner.set_undo_enabled(enabled and bool(self._undo_stack), len(self._undo_stack))
+        except Exception:
+            pass
+        if locked:
+            self._show_alert("🔒 Сеанс заблокирован старшим аудитором — любые изменения отключены.", "danger", auto_hide_ms=0)
             self._set_scan_status("🔒 Сеанс заблокирован старшим аудитором", "#B91C1C")
         else:
             if self.alert_frame.isVisible() and "заблокирован" in self.lbl_alert.text():
                 self.alert_frame.setVisible(False)
+            self._update_location_controls()
             self._set_scan_status("Готов к сканированию")
             if self.current_session and self.stack.currentWidget() == self.page_session:
                 self.inp_barcode.setFocus()
@@ -2311,14 +2334,7 @@ class InverScanWindow(QMainWindow):
             btn_open = QPushButton("Открыть")
             btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_open.clicked.connect(lambda _c, sid=s["session_id"]: self._open_session(sid))
-            btn_del = QPushButton("✕")
-            btn_del.setObjectName("DangerBtn")
-            btn_del.setFixedWidth(28)
-            btn_del.setToolTip("Удалить сеанс и освободить букву")
-            btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_del.clicked.connect(lambda _c, sid=s["session_id"], emp=s.get("employee", ""): self._on_delete_session(sid, emp))
             act_l.addWidget(btn_open)
-            act_l.addWidget(btn_del)
             self.tbl_recent.setCellWidget(r, 5, act_w)
 
         # Crash Auto-Resume Banner (only on Home screen)
@@ -2555,6 +2571,8 @@ class InverScanWindow(QMainWindow):
             self.btn_toggle_zone.setText("На склад")
 
     def _change_loc(self, action: str, prefix: Optional[str] = None) -> None:
+        if self._remote_locked:
+            return
         if not self.current_session:
             return
         try:
@@ -2567,6 +2585,8 @@ class InverScanWindow(QMainWindow):
             self._show_alert(str(exc), "warning")
 
     def _on_toggle_zone(self) -> None:
+        if self._remote_locked:
+            return
         if not self.current_session:
             return
         zone = (self.current_session.get("zone") or "ZAL").upper()
@@ -2630,6 +2650,8 @@ class InverScanWindow(QMainWindow):
             self.table_view.scrollTo(last_vis, QAbstractItemView.ScrollHint.PositionAtBottom)
 
     def _jump_to_last_qty(self) -> None:
+        if self._remote_locked:
+            return
         real_n = self.scan_model.real_row_count()
         if real_n > 0:
             self.table_view.setFocus()
@@ -2710,6 +2732,9 @@ class InverScanWindow(QMainWindow):
         self.inp_barcode.setFocus()
 
     def _on_scan_article(self) -> None:
+        if self._remote_locked:
+            self._show_alert('🔒 Сеанс заблокирован старшим аудитором.', 'danger')
+            return
         if not self.current_session:
             return
         art = self.inp_article.text().strip()
@@ -2767,6 +2792,8 @@ class InverScanWindow(QMainWindow):
         self.inp_barcode.setFocus()
 
     def _on_qty_committed(self, item_id: int, new_qty: float, move_dir: int) -> None:
+        if self._remote_locked:
+            return
         if not self.current_session:
             return
         old_qty = None
@@ -2813,11 +2840,15 @@ class InverScanWindow(QMainWindow):
             self._set_scan_status("Готов к сканированию")
 
     def _on_bulk_delete_btn(self) -> None:
+        if self._remote_locked:
+            return
         ids = self.table_view.selected_row_ids()
         if ids:
             self._on_delete_item_ids(ids)
 
     def _on_delete_item_ids(self, ids: List[int]) -> None:
+        if self._remote_locked:
+            return
         if not self.current_session or not ids:
             return
         if len(ids) > 1:
@@ -2874,6 +2905,8 @@ class InverScanWindow(QMainWindow):
         self.live_banner.show_scan(last, streak, status=status, animate=animate)
 
     def _on_undo(self) -> None:
+        if self._remote_locked:
+            return
         if not self.current_session or self.stack.currentWidget() != self.page_session:
             return
         if not self._undo_stack:
@@ -3061,6 +3094,9 @@ class InverScanWindow(QMainWindow):
 
     # --- Save & Send to Bot ---
     def _on_finish_session(self) -> None:
+        if self._remote_locked:
+            self._show_alert('🔒 Сеанс заблокирован старшим аудитором.', 'danger')
+            return
         if not self.current_session:
             return
         sid = self.current_session["session_id"]
@@ -3069,14 +3105,14 @@ class InverScanWindow(QMainWindow):
 
         def _ok(res: dict) -> None:
             self.btn_finish.setEnabled(True)
-            self.btn_finish.setText("Сохранить и отправить")
+            self.btn_finish.setText("Закончить пересчёт")
             lvl = "success" if res.get("uploaded") else "warning"
             self._show_alert(res.get("message", "Сохранено."), lvl, auto_hide_ms=9000)
             self.inp_barcode.setFocus()
 
         def _err(err: str) -> None:
             self.btn_finish.setEnabled(True)
-            self.btn_finish.setText("Сохранить и отправить")
+            self.btn_finish.setText("Закончить пересчёт")
             self._show_alert(f"Ошибка отправки: {err}", "danger")
 
         self._start_worker(core_engine.finish_session, _ok, _err, sid)
