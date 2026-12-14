@@ -2,6 +2,7 @@ import atexit
 import os
 import re
 import sys
+import random
 import time
 from datetime import datetime
 from pathlib import Path
@@ -67,7 +68,7 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.6.1"
 
 DEPARTMENTS = [
     "FMCG",
@@ -1612,6 +1613,13 @@ class InverScanWindow(QMainWindow):
         self._synced_session_id: Optional[str] = None
         self._synced_item_sigs: Dict[int, Tuple[float, str, str]] = {}
         self._exiting_synced: bool = False
+        self._kpi_total_qty: float = 0.0
+        self._kpi_rows: int = 0
+        self._kpi_unk: int = 0
+        self._kpi_total_lsp: float = 0.0
+        self._kpi_unk_warn: bool = False
+        self._seen_locs: set = set()
+        self._seen_depts: set = set()
 
         self._build_ui()
         self._bind_shortcuts()
@@ -1624,9 +1632,15 @@ class InverScanWindow(QMainWindow):
         QTimer.singleShot(300, lambda: self._run_silent_sync(timeout_version=65))
         self._sync_timer = QTimer(self)
         self._sync_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        self._sync_timer.setInterval(10_000)
+        self._sync_timer.setInterval(random.randint(10_000, 13_000))
         self._sync_timer.timeout.connect(lambda: self._run_silent_sync(timeout_version=8))
         self._sync_timer.timeout.connect(self._run_live_heartbeat)
+
+        # Умная пакетная синхронизация через 3-5 сек после скана (экономия CPU и батареи)
+        self._smart_sync_timer = QTimer(self)
+        self._smart_sync_timer.setSingleShot(True)
+        self._smart_sync_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        self._smart_sync_timer.timeout.connect(self._run_live_heartbeat)
         self._dark_mode = bool(core_engine.load_ui_prefs().get("dark_mode", False))
         self._apply_theme(self._dark_mode)
         self._sync_timer.start()
@@ -2751,10 +2765,11 @@ class InverScanWindow(QMainWindow):
         self._push_undo({"type": "add", "items": [dict(item)]})
         if self._has_active_filters():
             self._clear_filters(silent=False)
-        self._refresh_filter_dropdowns()
-        self._update_kpis()
+        self._add_filter_dropdown_item(item)
+        self._update_kpis_incremental(item)
         self._update_live_banner(animate=True)
         self._scroll_to_bottom()
+        self._schedule_smart_sync()
 
         if item["is_known"]:
             self.audio.play_ok()
@@ -2798,10 +2813,11 @@ class InverScanWindow(QMainWindow):
         self._push_undo({"type": "add", "items": [dict(item)]})
         if self._has_active_filters():
             self._clear_filters(silent=False)
-        self._refresh_filter_dropdowns()
-        self._update_kpis()
+        self._add_filter_dropdown_item(item)
+        self._update_kpis_incremental(item)
         self._update_live_banner(animate=True)
         self._scroll_to_bottom()
+        self._schedule_smart_sync()
         self.audio.play_ok()
         self._set_scan_status(f"По артикулу: {item['product_name']}", "#15803D")
         self.inp_barcode.setFocus()
@@ -2822,6 +2838,7 @@ class InverScanWindow(QMainWindow):
         self.scan_model.append_items_bulk(created)
         if created:
             self._push_undo({"type": "add", "items": [dict(x) for x in created]})
+            self._schedule_smart_sync()
         self._refresh_filter_dropdowns()
         self._update_kpis()
         self._update_live_banner(animate=True)
@@ -3003,10 +3020,30 @@ class InverScanWindow(QMainWindow):
         self.inp_barcode.setFocus()
 
     # --- Filters & KPIs ---
+    def _schedule_smart_sync(self) -> None:
+        if self.current_session and not self._smart_sync_timer.isActive():
+            self._smart_sync_timer.start(random.randint(3_000, 5_000))
+
+    def _add_filter_dropdown_item(self, item: dict) -> None:
+        loc = item.get("location") or ""
+        if loc and loc not in self._seen_locs:
+            self._seen_locs.add(loc)
+            self.cmb_filter_loc.blockSignals(True)
+            self.cmb_filter_loc.addItem(loc, loc)
+            self.cmb_filter_loc.blockSignals(False)
+        dept = item.get("department") or ""
+        if dept and dept not in self._seen_depts:
+            self._seen_depts.add(dept)
+            self.cmb_filter_dept.blockSignals(True)
+            self.cmb_filter_dept.addItem(dept, dept)
+            self.cmb_filter_dept.blockSignals(False)
+
     def _refresh_filter_dropdowns(self) -> None:
         items = self.scan_model.all_items()
         locs = sorted({it.get("location") or "" for it in items if it.get("location")})
         depts = sorted({it.get("department") or "" for it in items if it.get("department")})
+        self._seen_locs = set(locs)
+        self._seen_depts = set(depts)
 
         cur_loc = self.cmb_filter_loc.currentData() or ""
         self.cmb_filter_loc.blockSignals(True)
@@ -3120,20 +3157,35 @@ class InverScanWindow(QMainWindow):
         if self.current_session and self.stack.currentWidget() == self.page_session:
             self._unlock_and_focus_barcode()
 
+    def _apply_kpi_labels(self) -> None:
+        self.kpi_qty.setText(f"Шт: {fmt_qty(self._kpi_total_qty)}")
+        self.kpi_rows.setText(f"Строк: {self._kpi_rows}")
+        self.kpi_unk.setText(f"Неизв: {self._kpi_unk}")
+        want_warn = self._kpi_unk > 0
+        if want_warn != self._kpi_unk_warn:
+            self._kpi_unk_warn = want_warn
+            self.kpi_unk.setObjectName("KpiChipWarn" if want_warn else "KpiChip")
+            self.kpi_unk.style().unpolish(self.kpi_unk)
+            self.kpi_unk.style().polish(self.kpi_unk)
+        self.kpi_lsp.setText(f"LSP: {fmt_money(self._kpi_total_lsp)}")
+
+    def _update_kpis_incremental(self, item: dict) -> None:
+        q = float(item.get("quantity") or 0.0)
+        lsp = float(item.get("lsp") or 0.0)
+        self._kpi_total_qty += q
+        self._kpi_rows += 1
+        if not item.get("is_known"):
+            self._kpi_unk += 1
+        self._kpi_total_lsp += q * lsp
+        self._apply_kpi_labels()
+
     def _update_kpis(self) -> None:
         items = self.scan_model.all_items()
-        total_qty = sum(float(it.get("quantity") or 0) for it in items)
-        rows_cnt = len(items)
-        unk_cnt = sum(1 for it in items if not it.get("is_known"))
-        total_lsp = sum(float(it.get("quantity") or 0) * float(it.get("lsp") or 0) for it in items)
-
-        self.kpi_qty.setText(f"Шт: {fmt_qty(total_qty)}")
-        self.kpi_rows.setText(f"Строк: {rows_cnt}")
-        self.kpi_unk.setText(f"Неизв: {unk_cnt}")
-        self.kpi_unk.setObjectName("KpiChipWarn" if unk_cnt > 0 else "KpiChip")
-        self.kpi_unk.style().unpolish(self.kpi_unk)
-        self.kpi_unk.style().polish(self.kpi_unk)
-        self.kpi_lsp.setText(f"LSP: {fmt_money(total_lsp)}")
+        self._kpi_total_qty = sum(float(it.get("quantity") or 0) for it in items)
+        self._kpi_rows = len(items)
+        self._kpi_unk = sum(1 for it in items if not it.get("is_known"))
+        self._kpi_total_lsp = sum(float(it.get("quantity") or 0) * float(it.get("lsp") or 0) for it in items)
+        self._apply_kpi_labels()
 
     # --- Save & Send to Bot ---
     def _on_finish_session(self) -> None:
