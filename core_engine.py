@@ -1065,6 +1065,30 @@ def update_scan_qty(session_id: str, item_id: int, quantity: float) -> float:
     return float(quantity)
 
 
+def update_scan_qty_bulk(session_id: str, updates: List[tuple]) -> int:
+    """Fast atomic bulk update of quantity for multiple scan_items rows: [(item_id, new_qty), ...]."""
+    if not updates:
+        return 0
+    cfg = load_config()
+    max_q = float(cfg["max_single_qty"])
+    params = []
+    for item_id, qty in updates:
+        q = float(qty)
+        if q <= 0:
+            raise ValueError("Количество должно быть больше 0.")
+        if q > max_q:
+            raise ValueError(f"Максимальное количество за раз: {max_q}.")
+        params.append((q, int(item_id), session_id))
+    conn = get_db()
+    with conn:
+        conn.executemany(
+            "UPDATE scan_items SET quantity = ? WHERE id = ? AND session_id = ?",
+            params,
+        )
+    conn.close()
+    return len(params)
+
+
 def delete_scan_items(session_id: str, item_ids: List[int]) -> int:
     if not item_ids:
         return 0

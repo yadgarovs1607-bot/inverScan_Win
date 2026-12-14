@@ -68,7 +68,10 @@ from PySide6.QtWidgets import (
 import audio_engine
 import core_engine
 
-APP_VERSION = "2.6.2"
+APP_VERSION = "3.0.0"
+from collections import Counter
+from ui_icons import apply_fusion_palette, make_icon
+from excel_filter import ExcelColumnFilterPopup, ExcelFilterHeaderView, natural_sort_key
 
 DEPARTMENTS = [
     "FMCG",
@@ -187,9 +190,9 @@ class ScanTableModel(QAbstractTableModel):
         self._all_items: List[dict] = []
         self._rows: List[dict] = []
         self._target_dept: str = "Все отделы"
-        self._filter_loc: str = ""
-        self._filter_dept: str = ""
-        self._filter_query: str = ""
+        self._col_filters: Dict[int, Set[str]] = {}
+        self._sort_col: Optional[int] = None
+        self._sort_asc: bool = True
 
         # Cached brushes & fonts for blazing-fast painting
         self._font_mono = QFont("Consolas", 10)
@@ -250,43 +253,137 @@ class ScanTableModel(QAbstractTableModel):
     def real_row_count(self) -> int:
         return len(self._rows)
 
-    def set_filters(self, loc: str = "", dept: str = "", query: str = "") -> None:
-        self._filter_loc = loc or ""
-        self._filter_dept = dept or ""
-        self._filter_query = (query or "").strip().lower()
-        self._rebuild_visible()
-
-    def _matches_filter(self, it: dict) -> bool:
-        if self._filter_loc and (it.get("location") or "") != self._filter_loc:
-            return False
-        if self._filter_dept:
-            if self._filter_dept == "__UNKNOWN__":
-                if it.get("is_known"):
-                    return False
-            elif self._filter_dept == "__OTHER__":
-                if not core_engine.is_dept_mismatch(self._target_dept, it.get("department", ""), bool(it.get("is_known"))):
-                    return False
+    def cell_filter_value(self, it: dict, col: int) -> str:
+        if col == COL_LOC:
+            v = str(it.get("location") or "").strip()
+        elif col == COL_ART:
+            v = str(it.get("article") or "").strip()
+        elif col == COL_BC:
+            v = str(it.get("barcode") or "").strip()
+        elif col == COL_QTY:
+            v = fmt_qty(it.get("quantity", 1))
+        elif col == COL_NAME:
+            v = str(it.get("product_name") or "").strip()
+        elif col == COL_DEPT:
+            v = str(it.get("department") or "").strip()
+        elif col == COL_TYPE:
+            v = str(it.get("product_type") or "").strip()
+        elif col == COL_LSP:
+            v = fmt_money(it.get("lsp", 0))
+        elif col == COL_STATUS:
+            is_known = bool(it.get("is_known"))
+            if not is_known:
+                v = "Не найден"
+            elif core_engine.is_dept_mismatch(self._target_dept, it.get("department", ""), is_known):
+                v = "Другой отдел"
             else:
-                if (it.get("department") or "") != self._filter_dept:
-                    return False
-        if self._filter_query:
-            q = self._filter_query
-            hay = (
-                f"{it.get('barcode', '')} {it.get('article', '')} "
-                f"{it.get('product_name', '')} {it.get('location', '')} "
-                f"{it.get('department', '')}"
-            ).lower()
-            if q not in hay:
+                v = "OK"
+        else:
+            v = ""
+        return v if v else "(Пустые)"
+
+    def _sort_key_for_item(self, it: dict, col: int):
+        if col == COL_QTY:
+            return float(it.get("quantity") or 0.0)
+        if col == COL_LSP:
+            return float(it.get("lsp") or 0.0)
+        return natural_sort_key(self.cell_filter_value(it, col))
+
+    def _matches_filter(self, it: dict, ignore_col: Optional[int] = None) -> bool:
+        if not self._col_filters:
+            return True
+        for c, allowed in self._col_filters.items():
+            if ignore_col is not None and c == ignore_col:
+                continue
+            if self.cell_filter_value(it, c) not in allowed:
                 return False
         return True
 
+    def has_active_filters(self) -> bool:
+        return bool(self._col_filters)
+
+    def active_filter_cols(self) -> Set[int]:
+        return set(self._col_filters.keys())
+
+    def active_allowed_for_col(self, col: int) -> Optional[Set[str]]:
+        return self._col_filters.get(col)
+
+    def sort_state(self) -> tuple[Optional[int], bool]:
+        return self._sort_col, self._sort_asc
+
+    def unique_values_for_column(self, col: int) -> List[tuple[str, int]]:
+        counts: Counter = Counter()
+        for it in self._all_items:
+            if self._matches_filter(it, ignore_col=col):
+                counts[self.cell_filter_value(it, col)] += 1
+        vals = list(counts.items())
+        if col in (COL_QTY, COL_LSP):
+            def _num_key(pair):
+                raw = pair[0].replace(" ", "").replace(",", ".")
+                try:
+                    return (0, float(raw))
+                except ValueError:
+                    return (1, 0.0)
+            vals.sort(key=_num_key)
+        else:
+            vals.sort(key=lambda pair: natural_sort_key(pair[0]))
+        return vals
+
+    def set_column_filter(self, col: int, allowed: Optional[Set[str]]) -> None:
+        if allowed is None:
+            self._col_filters.pop(col, None)
+        else:
+            self._col_filters[col] = set(allowed)
+        self._rebuild_visible()
+
+    def clear_all_filters(self) -> None:
+        self._col_filters.clear()
+        self._sort_col = None
+        self._sort_asc = True
+        self._rebuild_visible()
+
+    def sort_by_column(self, col: int, ascending: bool) -> None:
+        self._sort_col = col
+        self._sort_asc = bool(ascending)
+        self._rebuild_visible()
+
     def _rebuild_visible(self) -> None:
         self.beginResetModel()
-        if not self._filter_loc and not self._filter_dept and not self._filter_query:
-            self._rows = list(self._all_items)
+        if not self._col_filters:
+            rows = list(self._all_items)
         else:
-            self._rows = [it for it in self._all_items if self._matches_filter(it)]
+            rows = [it for it in self._all_items if self._matches_filter(it)]
+        if self._sort_col is not None:
+            sc = self._sort_col
+            rows.sort(key=lambda it: self._sort_key_for_item(it, sc), reverse=not self._sort_asc)
+        self._rows = rows
         self.endResetModel()
+
+    def update_items_qty_bulk(self, updates: Dict[int, float]) -> int:
+        if not updates:
+            return 0
+        for it in self._all_items:
+            iid = it["id"]
+            if iid in updates:
+                it["quantity"] = updates[iid]
+        min_r = None
+        max_r = None
+        touched = 0
+        for idx, it in enumerate(self._rows):
+            iid = it["id"]
+            if iid in updates:
+                it["quantity"] = updates[iid]
+                if min_r is None:
+                    min_r = idx
+                max_r = idx
+                touched += 1
+        if min_r is not None and max_r is not None:
+            self.dataChanged.emit(
+                self.index(min_r, COL_QTY),
+                self.index(max_r, COL_QTY),
+                [Qt.ItemDataRole.DisplayRole],
+            )
+        return touched
 
     def append_item(self, item: dict) -> Optional[int]:
         self._all_items.append(item)
@@ -512,6 +609,8 @@ class ExcelScanTableView(QTableView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
 
+        self.filter_header = ExcelFilterHeaderView(self, skip_cols={COL_NUM})
+        self.setHorizontalHeader(self.filter_header)
         hh = self.horizontalHeader()
         hh.setHighlightSections(False)
         hh.setStretchLastSection(False)
@@ -1204,382 +1303,650 @@ class LiveScanBanner(QFrame):
 # Main Native Desktop Window (Office / Excel Style)
 # =============================================================================
 APP_QSS = """
-QMainWindow, QWidget#CentralRoot {
-    background-color: #F3F4F6;
+QMainWindow, QDialog, QMessageBox, QWidget#CentralRoot {
+    background-color: #F1F5F9;
     color: #0F172A;
     font-family: "Segoe UI", Arial, sans-serif;
     font-size: 9.5pt;
 }
-
-/* Top Office Header */
-QFrame#TopHeader {
+QWidget {
+    color: #0F172A;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 9.5pt;
+}
+QFrame#TopHeader, QFrame#RibbonBar {
     background-color: #FFFFFF;
-    border-bottom: 1px solid #CBD5E1;
+    border-bottom: 1px solid #E2E8F0;
+}
+QFrame#Sidebar {
+    background-color: #F8FAFC;
+    border-right: 1px solid #E2E8F0;
+}
+QFrame#SidebarCard {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 11px;
+}
+QFrame#LocCard {
+    background-color: #ECFDF5;
+    border: 1px solid #A7F3D0;
+    border-radius: 11px;
+}
+QFrame#SidebarDivider {
+    background: #E2E8F0;
+    max-height: 1px;
+    min-height: 1px;
 }
 QLabel#LogoBadge {
-    background-color: #107C41;
+    background-color: #059669;
     color: #FFFFFF;
-    font-weight: 700;
-    font-size: 11pt;
-    border-radius: 6px;
-    padding: 4px 8px;
+    font-weight: 800;
+    font-size: 10.5pt;
+    border-radius: 8px;
 }
 QLabel#BrandTitle {
     color: #0F172A;
-    font-size: 12pt;
+    font-size: 11.5pt;
+    font-weight: 800;
+}
+QLabel#BrandSub {
+    color: #64748B;
+    font-size: 8pt;
+    font-weight: 500;
+}
+QLabel#NavSection {
+    color: #64748B;
+    font-size: 7.5pt;
     font-weight: 700;
+    letter-spacing: 0.8px;
 }
 QLabel#StatusPill {
-    background-color: #F1F5F9;
-    color: #334155;
-    border: 1px solid #CBD5E1;
-    border-radius: 11px;
-    padding: 3px 10px;
-    font-size: 8.5pt;
-    font-weight: 600;
-}
-QLabel#SessionPill {
-    background-color: #EFF6FF;
-    color: #1D4ED8;
-    border: 1px solid #BFDBFE;
-    border-radius: 11px;
-    padding: 3px 10px;
-    font-size: 8.5pt;
-    font-weight: 600;
-}
-
-/* Alert Banner */
-QFrame#AlertBanner {
-    border-radius: 6px;
+    background-color: #F8FAFC;
+    color: #475569;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
     padding: 4px 10px;
+    font-size: 8.5pt;
+    font-weight: 600;
 }
-QFrame#AlertBanner[level="info"] {
-    background-color: #EFF6FF; border: 1px solid #93C5FD;
+QLabel#LocBadge {
+    color: #047857;
+    font-size: 15pt;
+    font-weight: 800;
 }
-QFrame#AlertBanner[level="success"] {
-    background-color: #DCFCE7; border: 1px solid #86EFAC;
+QLabel#KpiChip, QPushButton#KpiChip {
+    background-color: #F8FAFC;
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 8.5pt;
+    font-weight: 700;
 }
-QFrame#AlertBanner[level="warning"] {
-    background-color: #FEF9C3; border: 1px solid #FDE047;
+QPushButton#KpiChip:hover {
+    background-color: #FEF2F2;
+    border-color: #FCA5A5;
+    color: #B91C1C;
 }
-QFrame#AlertBanner[level="danger"] {
-    background-color: #FEE2E2; border: 1px solid #FCA5A5;
+QPushButton#KpiChip:checked {
+    background-color: #DC2626;
+    border-color: #B91C1C;
+    color: #FFFFFF;
 }
-
-/* Cards */
+QFrame#SubBar {
+    background-color: #F8FAFC;
+    border-bottom: 1px solid #E2E8F0;
+}
 QFrame#Card {
     background-color: #FFFFFF;
-    border: 1px solid #CBD5E1;
-    border-radius: 8px;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
 }
 QFrame#ResumeCard {
     background-color: #EFF6FF;
-    border: 1px solid #93C5FD;
-    border-radius: 8px;
+    border: 1px solid #BFDBFE;
+    border-radius: 12px;
 }
 QLabel#CardTitle {
+    font-size: 11.5pt;
+    font-weight: 800;
     color: #0F172A;
-    font-size: 10.5pt;
-    font-weight: 700;
 }
 QLabel#FieldLabel {
     color: #475569;
     font-size: 8.5pt;
-    font-weight: 600;
+    font-weight: 700;
 }
-
-/* Buttons */
+QFrame#AlertBanner[level="info"] {
+    background-color: #EFF6FF;
+    border-bottom: 1px solid #BFDBFE;
+    color: #1E3A8A;
+}
+QFrame#AlertBanner[level="success"] {
+    background-color: #ECFDF5;
+    border-bottom: 1px solid #A7F3D0;
+    color: #065F46;
+}
+QFrame#AlertBanner[level="warning"] {
+    background-color: #FFFBEB;
+    border-bottom: 1px solid #FDE68A;
+    color: #92400E;
+}
+QFrame#AlertBanner[level="danger"] {
+    background-color: #FEF2F2;
+    border-bottom: 1px solid #FECACA;
+    color: #991B1B;
+}
 QPushButton {
     background-color: #FFFFFF;
-    color: #1E293B;
+    color: #0F172A;
     border: 1px solid #CBD5E1;
-    border-radius: 5px;
-    padding: 5px 11px;
+    border-radius: 8px;
+    padding: 6px 12px;
     font-weight: 600;
 }
 QPushButton:hover {
     background-color: #F8FAFC;
     border-color: #94A3B8;
 }
-QPushButton:pressed {
-    background-color: #E2E8F0;
-}
 QPushButton:disabled {
     background-color: #F1F5F9;
     color: #94A3B8;
     border-color: #E2E8F0;
 }
-QPushButton#PrimaryBlue {
-    background-color: #1D4ED8;
-    color: #FFFFFF;
-    border: 1px solid #1E40AF;
-}
-QPushButton#PrimaryBlue:hover {
-    background-color: #1E40AF;
-}
-QPushButton#ExcelGreen {
-    background-color: #107C41;
-    color: #FFFFFF;
-    border: 1px solid #0B6132;
-}
-QPushButton#ExcelGreen:hover {
-    background-color: #0B6132;
-}
-QPushButton#DangerBtn {
-    background-color: #FEE2E2;
-    color: #991B1B;
-    border: 1px solid #FCA5A5;
-}
-QPushButton#DangerBtn:hover {
-    background-color: #FECACA;
-}
-QPushButton#KpiChip:hover, QPushButton#KpiChipWarn:hover { border-color: #2563EB; }
-QPushButton#KpiChipWarn:checked, QPushButton#KpiChip:checked { background: #DC2626; color: #FFFFFF; border: 2px solid #991B1B; }
-QPushButton#InfoBtn, QPushButton#ThemeBtn {
-    background-color: #F1F5F9;
+QPushButton#NavPill {
+    background: transparent;
     color: #475569;
-    border: 1px solid #CBD5E1;
-    border-radius: 13px;
-    font-family: "Georgia", "Segoe UI", serif;
-    font-style: italic;
-    font-weight: 700;
-    font-size: 10pt;
-    padding: 0px;
-}
-QPushButton#InfoBtn:hover, QPushButton#ThemeBtn:hover {
-    background-color: #EFF6FF;
-    color: #1D4ED8;
-    border-color: #93C5FD;
-}
-QPushButton#ToggleBtn {
-    background-color: #FFFFFF;
-    color: #334155;
-    border: 1px solid #CBD5E1;
-    padding: 6px 10px;
-}
-QPushButton#ToggleBtn:checked {
-    background-color: #DBEAFE;
-    color: #1D4ED8;
-    border: 1px solid #2563EB;
-}
-QPushButton#LetterBtn {
-    min-width: 30px;
-    max-width: 38px;
-    min-height: 28px;
-    padding: 2px;
-    font-weight: 700;
-}
-QPushButton#LetterBtn:checked {
-    background-color: #1D4ED8;
-    color: #FFFFFF;
-    border: 1px solid #1E40AF;
-}
-QPushButton#LetterBtn[taken="true"] {
-    background-color: #E2E8F0;
-    color: #94A3B8;
-    border: 1px solid #CBD5E1;
-    text-decoration: line-through;
-}
-
-/* Inputs */
-QLineEdit, QComboBox, QSpinBox, QDateEdit {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 5px;
-    padding: 5px 8px;
-    min-height: 22px;
-}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus {
-    border: 1.5px solid #2563EB;
-}
-QLineEdit#BarcodeInput {
-    font-family: "Consolas", "Segoe UI", monospace;
-    font-size: 11pt;
-    font-weight: 700;
-    border: 1.5px solid #107C41;
-    padding: 5px 10px;
-}
-QLineEdit#BarcodeInput:focus {
-    border: 2px solid #107C41;
-    background-color: #F0FDF4;
-}
-QLineEdit#BarcodeInput[locked="true"] {
-    border: 1.5px solid #94A3B8;
-    background-color: #E2E8F0;
-    color: #64748B;
-}
-
-/* Toolbar & KPI */
-QFrame#RibbonBar {
-    background-color: #FFFFFF;
-    border-bottom: 1px solid #CBD5E1;
-}
-QFrame#SubBar {
-    background-color: #F8FAFC;
-    border-bottom: 1px solid #CBD5E1;
-}
-QLabel#LocBadge {
-    background-color: #1D4ED8;
-    color: #FFFFFF;
-    font-size: 10.5pt;
-    font-weight: 700;
-    border-radius: 5px;
-    padding: 4px 12px;
-}
-QLabel#KpiChip, QPushButton#KpiChip {
-    background-color: #F8FAFC;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 5px;
-    padding: 3px 8px;
-    font-size: 8.5pt;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    padding: 7px 10px;
+    text-align: left;
+    font-size: 9pt;
     font-weight: 600;
 }
-QLabel#KpiChipWarn, QPushButton#KpiChipWarn {
-    background-color: #FEE2E2;
-    color: #991B1B;
-    border: 1px solid #FCA5A5;
-    border-radius: 5px;
-    padding: 3px 8px;
-    font-size: 8.5pt;
+QPushButton#NavPill:hover {
+    background: #EEF2F6;
+    color: #0F172A;
+}
+QPushButton#PrimaryBlue {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 12px;
     font-weight: 700;
 }
-
-/* Tables */
+QPushButton#PrimaryBlue:hover {
+    background-color: #1D4ED8;
+}
+QPushButton#ExcelGreen {
+    background-color: #059669;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-weight: 700;
+}
+QPushButton#ExcelGreen:hover {
+    background-color: #047857;
+}
+QPushButton#DangerBtn {
+    background-color: #DC2626;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-weight: 700;
+}
+QPushButton#DangerBtn:hover {
+    background-color: #B91C1C;
+}
+QPushButton#IconBtn {
+    background: transparent;
+    color: #64748B;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 4px;
+}
+QPushButton#IconBtn:hover {
+    background: #E2E8F0;
+    color: #0F172A;
+}
+QPushButton#ToggleBtn {
+    background-color: #F8FAFC;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-weight: 600;
+}
+QPushButton#ToggleBtn:checked {
+    background-color: #059669;
+    color: #FFFFFF;
+    border-color: #047857;
+}
+QPushButton#LetterBtn {
+    background-color: #F8FAFC;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 4px 0;
+    font-weight: 700;
+    min-width: 30px;
+}
+QPushButton#LetterBtn:checked {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border-color: #1D4ED8;
+}
+QLineEdit, QComboBox, QDateEdit {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 9.5pt;
+}
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus {
+    border: 2px solid #059669;
+}
+QLineEdit#BarcodeInput {
+    border: 2px solid #059669;
+    font-family: "Consolas", "Segoe UI", monospace;
+    font-size: 10.5pt;
+    font-weight: 700;
+    padding: 7px 11px;
+}
+QLineEdit#BarcodeInput[locked="true"] {
+    background-color: #FEF3C7;
+    border: 2px solid #D97706;
+    color: #92400E;
+}
+QComboBox::drop-down, QDateEdit::drop-down {
+    border: none;
+    width: 24px;
+}
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    selection-background-color: #ECFDF5;
+    selection-color: #047857;
+    outline: 0;
+}
 QTableView, QTableWidget {
     background-color: #FFFFFF;
+    alternate-background-color: #F8FAFC;
+    color: #0F172A;
     gridline-color: #E2E8F0;
     border: none;
-    selection-background-color: #DBEAFE;
-    selection-color: #0F172A;
+    outline: 0;
 }
 QHeaderView::section {
-    background-color: #F1F5F9;
-    color: #334155;
+    background-color: #F8FAFC;
+    color: #475569;
+    border: none;
+    border-right: 1px solid #E2E8F0;
+    border-bottom: 1px solid #CBD5E1;
+    padding: 7px 26px 7px 9px;
     font-weight: 700;
     font-size: 8.5pt;
-    padding: 5px 6px;
-    border: none;
-    border-right: 1px solid #CBD5E1;
-    border-bottom: 1px solid #CBD5E1;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical {
+    background: #CBD5E1;
+    border-radius: 4px;
+    min-height: 28px;
+}
+QScrollBar::handle:vertical:hover { background: #94A3B8; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal {
+    background: #CBD5E1;
+    border-radius: 4px;
+    min-width: 28px;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QToolTip {
+    background-color: #0F172A;
+    color: #F8FAFC;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 8.5pt;
 }
 """
 
-
-
 DARK_QSS = """
-QMainWindow, QWidget {
-    background: #0F172A;
-    color: #E2E8F0;
+QMainWindow, QDialog, QMessageBox, QWidget#CentralRoot {
+    background-color: #0B1120;
+    color: #F8FAFC;
     font-family: "Segoe UI", Arial, sans-serif;
     font-size: 9.5pt;
 }
-QFrame#TopBar, QFrame#RibbonBar {
-    background: #1E293B;
-    border-bottom: 1px solid #334155;
+QWidget {
+    color: #F8FAFC;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 9.5pt;
 }
-QFrame#SubBar {
-    background: #162033;
-    border-bottom: 1px solid #334155;
+QFrame#TopHeader, QFrame#RibbonBar {
+    background-color: #151E32;
+    border-bottom: 1px solid #1E293B;
 }
-QFrame#Card {
+QFrame#Sidebar {
+    background-color: #0F172A;
+    border-right: 1px solid #1E293B;
+}
+QFrame#SidebarCard {
+    background-color: #151E32;
+    border: 1px solid #263449;
+    border-radius: 11px;
+}
+QFrame#LocCard {
+    background-color: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    border-radius: 11px;
+}
+QFrame#SidebarDivider {
     background: #1E293B;
-    border: 1px solid #334155;
+    max-height: 1px;
+    min-height: 1px;
+}
+QLabel#LogoBadge {
+    background-color: #059669;
+    color: #FFFFFF;
+    font-weight: 800;
+    font-size: 10.5pt;
     border-radius: 8px;
 }
-QLabel#BrandTitle { color: #F8FAFC; font-size: 12pt; font-weight: 700; }
-QLabel#SectionTitle { color: #F8FAFC; font-size: 11pt; font-weight: 700; }
-QLabel#FieldLabel { color: #94A3B8; font-size: 8.5pt; font-weight: 600; }
-QLabel#CatalogPill {
-    background: #0F172A; color: #93C5FD; border: 1px solid #334155;
-    border-radius: 12px; padding: 4px 12px; font-size: 8.5pt; font-weight: 600;
+QLabel#BrandTitle {
+    color: #F8FAFC;
+    font-size: 11.5pt;
+    font-weight: 800;
 }
-QLabel#SessionPill {
-    background: #1E3A5F; color: #BFDBFE; border: 1px solid #2563EB;
-    border-radius: 12px; padding: 4px 12px; font-size: 8.5pt; font-weight: 600;
+QLabel#BrandSub {
+    color: #94A3B8;
+    font-size: 8pt;
+    font-weight: 500;
 }
-QLabel#KpiChip, QPushButton#KpiChip {
-    background: #0F172A; color: #E2E8F0; border: 1px solid #334155;
-    border-radius: 6px; padding: 4px 9px; font-size: 8.5pt; font-weight: 600;
+QLabel#NavSection {
+    color: #64748B;
+    font-size: 7.5pt;
+    font-weight: 700;
+    letter-spacing: 0.8px;
 }
-QPushButton#KpiChip:hover { border-color: #60A5FA; background: #1E293B; }
-QPushButton#KpiChipWarn {
-    background: #450A0A; color: #FCA5A5; border: 1px solid #EF4444;
-    border-radius: 6px; padding: 4px 9px; font-size: 8.5pt; font-weight: 700;
-}
-QPushButton#KpiChipWarn:checked, QPushButton#KpiChip:checked {
-    background: #DC2626; color: #FFFFFF; border: 2px solid #FCA5A5;
+QLabel#StatusPill {
+    background-color: #1E293B;
+    color: #CBD5E1;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 4px 10px;
+    font-size: 8.5pt;
+    font-weight: 600;
 }
 QLabel#LocBadge {
-    background: #1E3A8A; color: #FFFFFF; border-radius: 6px;
-    padding: 5px 12px; font-size: 10.5pt; font-weight: 700;
+    color: #6EE7B7;
+    font-size: 15pt;
+    font-weight: 800;
 }
-QLineEdit, QComboBox, QDateEdit, QSpinBox {
-    background: #0F172A; color: #F1F5F9; border: 1px solid #334155;
-    border-radius: 6px; padding: 6px 10px;
-}
-QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus { border: 2px solid #3B82F6; }
-QLineEdit#BarcodeInput {
-    background: #0B192E; color: #F8FAFC; border: 2px solid #3B82F6;
-    border-radius: 6px; padding: 6px 10px; font-size: 10.5pt; font-weight: 600;
-}
-QLineEdit#BarcodeInput[locked="true"] {
-    background: #3B2A0C; border: 2px solid #F59E0B; color: #FDE68A;
-}
-QComboBox QAbstractItemView {
-    background: #1E293B; color: #F1F5F9;
-    selection-background-color: #2563EB; selection-color: #FFFFFF;
+QLabel#KpiChip, QPushButton#KpiChip {
+    background-color: #0F172A;
+    color: #F8FAFC;
     border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 8.5pt;
+    font-weight: 700;
+}
+QPushButton#KpiChip:hover {
+    background-color: #3F1518;
+    border-color: #EF4444;
+    color: #FCA5A5;
+}
+QPushButton#KpiChip:checked {
+    background-color: #DC2626;
+    border-color: #EF4444;
+    color: #FFFFFF;
+}
+QFrame#SubBar {
+    background-color: #111827;
+    border-bottom: 1px solid #1E293B;
+}
+QFrame#Card {
+    background-color: #151E32;
+    border: 1px solid #263449;
+    border-radius: 14px;
+}
+QFrame#ResumeCard {
+    background-color: #172554;
+    border: 1px solid #1E40AF;
+    border-radius: 12px;
+}
+QLabel#CardTitle {
+    font-size: 11.5pt;
+    font-weight: 800;
+    color: #F8FAFC;
+}
+QLabel#FieldLabel {
+    color: #94A3B8;
+    font-size: 8.5pt;
+    font-weight: 700;
+}
+QFrame#AlertBanner[level="info"] {
+    background-color: #172554;
+    border-bottom: 1px solid #1E40AF;
+    color: #DBEAFE;
+}
+QFrame#AlertBanner[level="success"] {
+    background-color: #064E3B;
+    border-bottom: 1px solid #047857;
+    color: #D1FAE5;
+}
+QFrame#AlertBanner[level="warning"] {
+    background-color: #451A03;
+    border-bottom: 1px solid #B45309;
+    color: #FEF3C7;
+}
+QFrame#AlertBanner[level="danger"] {
+    background-color: #450A0A;
+    border-bottom: 1px solid #991B1B;
+    color: #FEE2E2;
 }
 QPushButton {
-    background: #1E293B; color: #E2E8F0; border: 1px solid #334155;
-    border-radius: 6px; padding: 6px 12px; font-weight: 600;
+    background-color: #1E293B;
+    color: #E2E8F0;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-weight: 600;
 }
-QPushButton:hover { background: #334155; border-color: #475569; }
-QPushButton:disabled { background: #0F172A; color: #475569; border-color: #1E293B; }
-QPushButton#PrimaryBtn { background: #2563EB; color: #FFFFFF; border: none; }
-QPushButton#PrimaryBtn:hover { background: #1D4ED8; }
-QPushButton#SuccessBtn { background: #15803D; color: #FFFFFF; border: none; }
-QPushButton#SuccessBtn:hover { background: #166534; }
-QPushButton#DangerBtn { background: #B91C1C; color: #FFFFFF; border: none; }
-QPushButton#DangerBtn:hover { background: #991B1B; }
-QPushButton#SegBtn {
-    background: #0F172A; color: #CBD5E1; border: 1px solid #334155;
-    border-radius: 6px; padding: 7px 10px;
+QPushButton:hover {
+    background-color: #263449;
+    border-color: #475569;
+    color: #FFFFFF;
 }
-QPushButton#SegBtn:checked { background: #1E3A8A; color: #FFFFFF; border: 1px solid #3B82F6; }
+QPushButton:disabled {
+    background-color: #111827;
+    color: #475569;
+    border-color: #1E293B;
+}
+QPushButton#NavPill {
+    background: transparent;
+    color: #CBD5E1;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    padding: 7px 10px;
+    text-align: left;
+    font-size: 9pt;
+    font-weight: 600;
+}
+QPushButton#NavPill:hover {
+    background: #1E293B;
+    color: #F8FAFC;
+}
+QPushButton#PrimaryBlue {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-weight: 700;
+}
+QPushButton#PrimaryBlue:hover {
+    background-color: #3B82F6;
+}
+QPushButton#ExcelGreen {
+    background-color: #059669;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-weight: 700;
+}
+QPushButton#ExcelGreen:hover {
+    background-color: #10B981;
+}
+QPushButton#DangerBtn {
+    background-color: #DC2626;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-weight: 700;
+}
+QPushButton#DangerBtn:hover {
+    background-color: #EF4444;
+}
+QPushButton#IconBtn {
+    background: transparent;
+    color: #94A3B8;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 4px;
+}
+QPushButton#IconBtn:hover {
+    background: #1E293B;
+    color: #F8FAFC;
+}
+QPushButton#ToggleBtn {
+    background-color: #0F172A;
+    color: #CBD5E1;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-weight: 600;
+}
+QPushButton#ToggleBtn:checked {
+    background-color: #059669;
+    color: #FFFFFF;
+    border-color: #10B981;
+}
 QPushButton#LetterBtn {
-    background: #0F172A; color: #E2E8F0; border: 1px solid #334155;
-    border-radius: 5px; font-weight: 700;
+    background-color: #0F172A;
+    color: #E2E8F0;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 4px 0;
+    font-weight: 700;
+    min-width: 30px;
 }
-QPushButton#LetterBtn:checked { background: #2563EB; color: #FFFFFF; border: 1px solid #60A5FA; }
-QPushButton#LetterBtn:disabled { background: #1E293B; color: #475569; border: 1px dashed #334155; }
-QPushButton#InfoBtn, QPushButton#ThemeBtn {
-    background: #0F172A; color: #93C5FD; border: 1px solid #334155;
-    border-radius: 13px; font-size: 9.5pt; font-weight: 700; padding: 0;
+QPushButton#LetterBtn:checked {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border-color: #3B82F6;
 }
-QPushButton#InfoBtn:hover, QPushButton#ThemeBtn:hover {
-    background: #1E3A5F; border-color: #3B82F6; color: #FFFFFF;
+QLineEdit, QComboBox, QDateEdit {
+    background-color: #0F172A;
+    color: #F8FAFC;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 9.5pt;
+}
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus {
+    border: 2px solid #10B981;
+}
+QLineEdit#BarcodeInput {
+    border: 2px solid #10B981;
+    font-family: "Consolas", "Segoe UI", monospace;
+    font-size: 10.5pt;
+    font-weight: 700;
+    padding: 7px 11px;
+}
+QLineEdit#BarcodeInput[locked="true"] {
+    background-color: #451A03;
+    border: 2px solid #F59E0B;
+    color: #FEF3C7;
+}
+QComboBox::drop-down, QDateEdit::drop-down {
+    border: none;
+    width: 24px;
+}
+QComboBox QAbstractItemView {
+    background-color: #151E32;
+    color: #F8FAFC;
+    border: 1px solid #334155;
+    selection-background-color: #065F46;
+    selection-color: #FFFFFF;
+    outline: 0;
 }
 QTableView, QTableWidget {
-    background: #0F172A; alternate-background-color: #162033;
-    color: #E2E8F0; gridline-color: #1E293B; border: none;
-    selection-background-color: #1E3A8A; selection-color: #FFFFFF;
+    background-color: #0F172A;
+    alternate-background-color: #162033;
+    color: #E2E8F0;
+    gridline-color: #1E293B;
+    border: none;
+    outline: 0;
 }
 QHeaderView::section {
-    background: #1E293B; color: #CBD5E1; border: none;
-    border-right: 1px solid #334155; border-bottom: 1px solid #334155;
-    padding: 6px 8px; font-weight: 600; font-size: 8.5pt;
+    background-color: #111827;
+    color: #94A3B8;
+    border: none;
+    border-right: 1px solid #1E293B;
+    border-bottom: 1px solid #263449;
+    padding: 7px 26px 7px 9px;
+    font-weight: 700;
+    font-size: 8.5pt;
 }
-QFrame#AlertFrame { border-radius: 6px; padding: 4px 10px; }
-QFrame#AlertFrame[level="info"] { background: #1E3A5F; border: 1px solid #2563EB; }
-QFrame#AlertFrame[level="success"] { background: #064E3B; border: 1px solid #16A34A; }
-QFrame#AlertFrame[level="warning"] { background: #451A03; border: 1px solid #D97706; }
-QFrame#AlertFrame[level="danger"] { background: #450A0A; border: 1px solid #DC2626; }
-QScrollBar:vertical { background: #0F172A; width: 10px; }
-QScrollBar::handle:vertical { background: #334155; border-radius: 4px; min-height: 24px; }
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical {
+    background: #334155;
+    border-radius: 4px;
+    min-height: 28px;
+}
 QScrollBar::handle:vertical:hover { background: #475569; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal {
+    background: #334155;
+    border-radius: 4px;
+    min-width: 28px;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QToolTip {
+    background-color: #1E293B;
+    color: #F8FAFC;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 8.5pt;
+}
 """
 
 
@@ -1656,76 +2023,15 @@ class InverScanWindow(QMainWindow):
         main_lay.setContentsMargins(0, 0, 0, 0)
         main_lay.setSpacing(0)
 
-        # 1. Top Header
-        header = QFrame()
-        header.setObjectName("TopHeader")
-        header.setFixedHeight(50)
-        h_lay = QHBoxLayout(header)
-        h_lay.setContentsMargins(14, 6, 14, 6)
-        h_lay.setSpacing(10)
+        self._sidebar_collapsed = False
 
-        logo = QLabel("IS")
-        logo.setObjectName("LogoBadge")
-        title = QLabel("InverScan")
-        title.setObjectName("BrandTitle")
-
-        self.lbl_catalog_pill = QLabel("База: 0 поз.")
-        self.lbl_catalog_pill.setObjectName("StatusPill")
-
-        self.lbl_session_pill = QLabel("")
-        self.lbl_session_pill.setObjectName("SessionPill")
-        self.lbl_session_pill.setVisible(False)
-
-        self.btn_load_data = QPushButton("Загрузить Дата")
-        self.btn_load_data.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_load_data.clicked.connect(self._on_import_catalog)
-
-        self.btn_home = QPushButton("Главная")
-        self.btn_home.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_home.setVisible(False)
-        self.btn_home.clicked.connect(self._go_home)
-
-        self.btn_finish = QPushButton("Закончить пересчёт")
-        self.btn_finish.setObjectName("ExcelGreen")
-        self.btn_finish.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_finish.setVisible(False)
-        self.btn_finish.clicked.connect(self._on_finish_session)
-
-        h_lay.addWidget(logo)
-        h_lay.addWidget(title)
-        h_lay.addWidget(self.lbl_catalog_pill)
-        h_lay.addWidget(self.lbl_session_pill)
-        h_lay.addStretch(1)
-        h_lay.addWidget(self.btn_load_data)
-        h_lay.addWidget(self.btn_home)
-        h_lay.addWidget(self.btn_finish)
-
-        self.btn_theme = QPushButton("🌙")
-        self.btn_theme.setObjectName("ThemeBtn")
-        self.btn_theme.setFixedSize(26, 26)
-        self.btn_theme.setToolTip("Тёмная / светлая тема")
-        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_theme.clicked.connect(self._toggle_dark_mode)
-        h_lay.addWidget(self.btn_theme)
-
-        self.btn_about = QPushButton("i")
-        self.btn_about.setObjectName("InfoBtn")
-        self.btn_about.setFixedSize(26, 26)
-        self.btn_about.setToolTip("О программе")
-        self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_about.clicked.connect(self._show_about_dialog)
-        h_lay.addWidget(self.btn_about)
-        self._top_header = header
-        self._top_header.installEventFilter(self)
-        main_lay.addWidget(header)
-
-        # 2. Non-blocking Alert Banner
+        # Non-blocking Alert Banner
         self.alert_frame = QFrame()
         self.alert_frame.setObjectName("AlertBanner")
         self.alert_frame.setProperty("level", "info")
         self.alert_frame.setVisible(False)
         a_lay = QHBoxLayout(self.alert_frame)
-        a_lay.setContentsMargins(12, 5, 10, 5)
+        a_lay.setContentsMargins(14, 6, 12, 6)
         self.lbl_alert = QLabel("")
         self.lbl_alert.setWordWrap(True)
         btn_close_alert = QPushButton("✕")
@@ -1736,7 +2042,7 @@ class InverScanWindow(QMainWindow):
         a_lay.addWidget(btn_close_alert)
         main_lay.addWidget(self.alert_frame)
 
-        # 3. Pages Stack (Home / Session)
+        # Pages Stack (0 = Modern Home / Start Page, 1 = Sidebar Scanning Session)
         self.stack = QStackedWidget()
         main_lay.addWidget(self.stack, 1)
 
@@ -1746,6 +2052,61 @@ class InverScanWindow(QMainWindow):
         self.stack.addWidget(self.page_session)
 
     def _build_home_page(self) -> QWidget:
+        home_wrap = QWidget()
+        hw_lay = QVBoxLayout(home_wrap)
+        hw_lay.setContentsMargins(0, 0, 0, 0)
+        hw_lay.setSpacing(0)
+
+        top = QFrame()
+        top.setObjectName("TopHeader")
+        top.setFixedHeight(54)
+        h_lay = QHBoxLayout(top)
+        h_lay.setContentsMargins(18, 8, 18, 8)
+        h_lay.setSpacing(10)
+
+        logo = QLabel("IS")
+        logo.setObjectName("LogoBadge")
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setFixedSize(32, 32)
+        title = QLabel("InverScan")
+        title.setObjectName("BrandTitle")
+        lbl_ver = QLabel(f"v{APP_VERSION}")
+        lbl_ver.setObjectName("BrandSub")
+
+        self.lbl_catalog_pill = QLabel("База: 0 поз.")
+        self.lbl_catalog_pill.setObjectName("StatusPill")
+
+        self.btn_home_load_data = QPushButton("  Загрузить Data")
+        self.btn_home_load_data.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_home_load_data.clicked.connect(self._on_import_catalog)
+
+        self.btn_home_theme = QPushButton()
+        self.btn_home_theme.setObjectName("IconBtn")
+        self.btn_home_theme.setFixedSize(32, 32)
+        self.btn_home_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_home_theme.setToolTip("Тёмная / светлая тема")
+        self.btn_home_theme.clicked.connect(self._toggle_dark_mode)
+
+        self.btn_home_about = QPushButton()
+        self.btn_home_about.setObjectName("IconBtn")
+        self.btn_home_about.setFixedSize(32, 32)
+        self.btn_home_about.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_home_about.setToolTip("О программе")
+        self.btn_home_about.clicked.connect(self._show_about_dialog)
+
+        h_lay.addWidget(logo)
+        h_lay.addWidget(title)
+        h_lay.addWidget(lbl_ver)
+        h_lay.addSpacing(8)
+        h_lay.addWidget(self.lbl_catalog_pill)
+        h_lay.addStretch(1)
+        h_lay.addWidget(self.btn_home_load_data)
+        h_lay.addWidget(self.btn_home_theme)
+        h_lay.addWidget(self.btn_home_about)
+        self._top_header = top
+        self._top_header.installEventFilter(self)
+        hw_lay.addWidget(top)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1917,11 +2278,184 @@ class InverScanWindow(QMainWindow):
         root_lay.addLayout(cols, 1)
 
         scroll.setWidget(container)
-        return scroll
+        hw_lay.addWidget(scroll, 1)
+        return home_wrap
 
     def _build_session_page(self) -> QWidget:
         page = QWidget()
-        lay = QVBoxLayout(page)
+        shell = QHBoxLayout(page)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+
+        # ---- LEFT COLLAPSIBLE SIDEBAR (Google Drive style) ----
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.setFixedWidth(244)
+        sb = QVBoxLayout(self.sidebar)
+        sb.setContentsMargins(10, 12, 10, 10)
+        sb.setSpacing(8)
+
+        # Brand + Collapse
+        hdr_row = QHBoxLayout()
+        hdr_row.setContentsMargins(4, 0, 2, 4)
+        hdr_row.setSpacing(8)
+        sb_logo = QLabel("IS")
+        sb_logo.setObjectName("LogoBadge")
+        sb_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sb_logo.setFixedSize(32, 32)
+        self.sb_brand_box = QWidget()
+        bb_lay = QVBoxLayout(self.sb_brand_box)
+        bb_lay.setContentsMargins(0, 0, 0, 0)
+        bb_lay.setSpacing(0)
+        lbl_bt = QLabel("InverScan")
+        lbl_bt.setObjectName("BrandTitle")
+        lbl_bs = QLabel(f"Терминал • v{APP_VERSION}")
+        lbl_bs.setObjectName("BrandSub")
+        bb_lay.addWidget(lbl_bt)
+        bb_lay.addWidget(lbl_bs)
+
+        self.btn_collapse = QPushButton()
+        self.btn_collapse.setObjectName("IconBtn")
+        self.btn_collapse.setFixedSize(28, 28)
+        self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_collapse.setToolTip("Свернуть / развернуть панель")
+        self.btn_collapse.clicked.connect(self._toggle_sidebar)
+
+        hdr_row.addWidget(sb_logo)
+        hdr_row.addWidget(self.sb_brand_box, 1)
+        hdr_row.addWidget(self.btn_collapse)
+        sb.addLayout(hdr_row)
+
+        # Active Session Card + Home button
+        self.sb_session_card = QFrame()
+        self.sb_session_card.setObjectName("SidebarCard")
+        sc_lay = QVBoxLayout(self.sb_session_card)
+        sc_lay.setContentsMargins(10, 9, 10, 9)
+        sc_lay.setSpacing(6)
+
+        self.lbl_session_branch = QLabel("Филиал")
+        self.lbl_session_branch.setStyleSheet("font-size: 8.5pt; font-weight: 700;")
+        self.lbl_session_branch.setWordWrap(True)
+        self.lbl_session_pill = QLabel("")
+        self.lbl_session_pill.setStyleSheet("color: #64748B; font-size: 8pt; font-weight: 600;")
+        self.lbl_session_pill.setWordWrap(True)
+
+        self.btn_home = QPushButton("  На главную")
+        self.btn_home.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_home.clicked.connect(self._go_home)
+
+        sc_lay.addWidget(self.lbl_session_branch)
+        sc_lay.addWidget(self.lbl_session_pill)
+        sc_lay.addWidget(self.btn_home)
+        sb.addWidget(self.sb_session_card)
+
+        # Location Navigator Block
+        self.lbl_sec_loc = QLabel("ТЕКУЩАЯ ЛОКАЦИЯ")
+        self.lbl_sec_loc.setObjectName("NavSection")
+        sb.addWidget(self.lbl_sec_loc)
+
+        loc_card = QFrame()
+        loc_card.setObjectName("LocCard")
+        lc_lay = QVBoxLayout(loc_card)
+        lc_lay.setContentsMargins(8, 10, 8, 10)
+        lc_lay.setSpacing(2)
+        self.lbl_loc_sub = QLabel("Стеллаж / Зона")
+        self.lbl_loc_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_loc_sub.setStyleSheet("color: #059669; font-size: 7.5pt; font-weight: 700;")
+        self.lbl_loc_badge = QLabel("A-1")
+        self.lbl_loc_badge.setObjectName("LocBadge")
+        self.lbl_loc_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lc_lay.addWidget(self.lbl_loc_sub)
+        lc_lay.addWidget(self.lbl_loc_badge)
+        sb.addWidget(loc_card)
+
+        self.loc_nav_row_w = QWidget()
+        ln_lay = QHBoxLayout(self.loc_nav_row_w)
+        ln_lay.setContentsMargins(0, 0, 0, 0)
+        ln_lay.setSpacing(6)
+        self.btn_prev_loc = QPushButton("Пред.")
+        self.btn_prev_loc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_prev_loc.clicked.connect(lambda: self._change_loc("prev"))
+
+        self.btn_next_loc = QPushButton("A-2")
+        self.btn_next_loc.setObjectName("PrimaryBlue")
+        self.btn_next_loc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_next_loc.clicked.connect(lambda: self._change_loc("next"))
+
+        ln_lay.addWidget(self.btn_prev_loc, 1)
+        ln_lay.addWidget(self.btn_next_loc, 1)
+        sb.addWidget(self.loc_nav_row_w)
+
+        self.btn_toggle_zone = QPushButton("  Перейти на склад")
+        self.btn_toggle_zone.setObjectName("NavPill")
+        self.btn_toggle_zone.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_zone.clicked.connect(self._on_toggle_zone)
+        sb.addWidget(self.btn_toggle_zone)
+
+        # Catalog Section (Google Drive Storage widget style)
+        div1 = QFrame()
+        div1.setObjectName("SidebarDivider")
+        sb.addSpacing(2)
+        sb.addWidget(div1)
+
+        self.lbl_sec_base = QLabel("БАЗА ТОВАРОВ")
+        self.lbl_sec_base.setObjectName("NavSection")
+        sb.addWidget(self.lbl_sec_base)
+
+        self.btn_load_data = QPushButton("  Загрузить Data")
+        self.btn_load_data.setObjectName("NavPill")
+        self.btn_load_data.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_load_data.clicked.connect(self._on_import_catalog)
+        sb.addWidget(self.btn_load_data)
+
+        self.lbl_sb_catalog = QLabel("База: 0 поз.")
+        self.lbl_sb_catalog.setStyleSheet("color: #64748B; font-size: 8pt; padding-left: 10px;")
+        self.lbl_sb_catalog.setWordWrap(True)
+        sb.addWidget(self.lbl_sb_catalog)
+
+        sb.addStretch(1)
+
+        # Isolated Bottom Primary Finish CTA + Theme + About
+        div2 = QFrame()
+        div2.setObjectName("SidebarDivider")
+        sb.addWidget(div2)
+
+        self.btn_finish = QPushButton("  Закончить пересчёт")
+        self.btn_finish.setObjectName("ExcelGreen")
+        self.btn_finish.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_finish.clicked.connect(self._on_finish_session)
+        sb.addWidget(self.btn_finish)
+
+        foot = QHBoxLayout()
+        foot.setContentsMargins(4, 2, 2, 0)
+        foot.setSpacing(6)
+        self.lbl_sync_hint = QLabel("Синхр. 3–5с")
+        self.lbl_sync_hint.setStyleSheet("color: #64748B; font-size: 8pt; font-weight: 600;")
+
+        self.btn_theme = QPushButton()
+        self.btn_theme.setObjectName("IconBtn")
+        self.btn_theme.setFixedSize(28, 28)
+        self.btn_theme.setToolTip("Тёмная / светлая тема")
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme.clicked.connect(self._toggle_dark_mode)
+
+        self.btn_about = QPushButton()
+        self.btn_about.setObjectName("IconBtn")
+        self.btn_about.setFixedSize(28, 28)
+        self.btn_about.setToolTip("О программе")
+        self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_about.clicked.connect(self._show_about_dialog)
+
+        foot.addWidget(self.lbl_sync_hint, 1)
+        foot.addWidget(self.btn_theme)
+        foot.addWidget(self.btn_about)
+        sb.addLayout(foot)
+
+        shell.addWidget(self.sidebar)
+
+        # ---- RIGHT WORKSPACE (100% Scanning + Excel Grid) ----
+        ws = QWidget()
+        lay = QVBoxLayout(ws)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
@@ -1950,39 +2484,18 @@ class InverScanWindow(QMainWindow):
         am_lay.addWidget(self.btn_close_admin_msg)
         lay.addWidget(self.admin_msg_frame)
 
-        # 1. Office Ribbon Toolbar
+        # 1. Unified Scan Command Bar (Barcode + Article + KPIs)
         ribbon = QFrame()
         ribbon.setObjectName("RibbonBar")
         r_lay = QHBoxLayout(ribbon)
-        r_lay.setContentsMargins(12, 8, 12, 8)
+        r_lay.setContentsMargins(14, 10, 14, 10)
         r_lay.setSpacing(8)
-
-        self.lbl_loc_badge = QLabel("A-1")
-        self.lbl_loc_badge.setObjectName("LocBadge")
-
-        self.btn_prev_loc = QPushButton("◀ Пред. локация")
-        self.btn_prev_loc.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_prev_loc.clicked.connect(lambda: self._change_loc("prev"))
-
-        self.btn_next_loc = QPushButton("След. локация (A-2) ▶")
-        self.btn_next_loc.setObjectName("PrimaryBlue")
-        self.btn_next_loc.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_next_loc.clicked.connect(lambda: self._change_loc("next"))
-
-        self.btn_toggle_zone = QPushButton("На склад")
-        self.btn_toggle_zone.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_toggle_zone.clicked.connect(self._on_toggle_zone)
-
-        # Separator
-        sep1 = QFrame()
-        sep1.setFrameShape(QFrame.Shape.VLine)
-        sep1.setStyleSheet("color: #CBD5E1;")
 
         self.inp_barcode = BarcodeLineEdit()
         self.inp_barcode.setObjectName("BarcodeInput")
         self.inp_barcode.setPlaceholderText("Штрихкод")
-        self.inp_barcode.setMinimumWidth(210)
-        self.inp_barcode.setMaximumWidth(270)
+        self.inp_barcode.setMinimumWidth(240)
+        self.inp_barcode.setMaximumWidth(340)
         self.inp_barcode.returnPressed.connect(self._on_scan_barcode)
         self.inp_barcode.jump_to_last_qty.connect(self._jump_to_last_qty)
         self.inp_barcode.jump_to_table.connect(self._jump_to_table_bottom)
@@ -1993,10 +2506,9 @@ class InverScanWindow(QMainWindow):
 
         self.inp_article = QLineEdit()
         self.inp_article.setPlaceholderText("Артикул")
-        self.inp_article.setFixedWidth(135)
+        self.inp_article.setFixedWidth(145)
         self.inp_article.returnPressed.connect(self._on_scan_article)
 
-        # Right KPI Chips
         self.kpi_qty = QLabel("Шт: 0")
         self.kpi_qty.setObjectName("KpiChip")
         self.kpi_rows = QLabel("Строк: 0")
@@ -2005,17 +2517,12 @@ class InverScanWindow(QMainWindow):
         self.kpi_unk.setObjectName("KpiChip")
         self.kpi_unk.setCheckable(True)
         self.kpi_unk.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.kpi_unk.setToolTip("Нажмите, чтобы показать только неизвестные товары")
+        self.kpi_unk.setToolTip("Показать только неизвестные товары (фильтр столбца Статус)")
         self.kpi_unk.clicked.connect(self._on_toggle_unknown_filter)
         self.kpi_lsp = QLabel("LSP: 0")
         self.kpi_lsp.setObjectName("KpiChip")
 
-        r_lay.addWidget(self.lbl_loc_badge)
-        r_lay.addWidget(self.btn_prev_loc)
-        r_lay.addWidget(self.btn_next_loc)
-        r_lay.addWidget(self.btn_toggle_zone)
-        r_lay.addWidget(sep1)
-        r_lay.addWidget(self.inp_barcode)
+        r_lay.addWidget(self.inp_barcode, 1)
         r_lay.addWidget(self.inp_article)
         r_lay.addStretch(1)
         r_lay.addWidget(self.kpi_qty)
@@ -2026,15 +2533,20 @@ class InverScanWindow(QMainWindow):
         self._ribbon_bar.installEventFilter(self)
         lay.addWidget(ribbon)
 
-        # 2. Sub-bar (Status + Bulk Delete + Filters + Search)
+        # 2. Slim Status Strip (Status + Bulk Delete — NO redundant top filter controls!)
         sub = QFrame()
         sub.setObjectName("SubBar")
         s_lay = QHBoxLayout(sub)
-        s_lay.setContentsMargins(12, 5, 12, 5)
+        s_lay.setContentsMargins(14, 5, 14, 5)
         s_lay.setSpacing(8)
 
         self.lbl_scan_status = QLabel("Готов к сканированию")
-        self.lbl_scan_status.setStyleSheet("color: #334155; font-size: 8.5pt; font-weight: 600;")
+        self.lbl_scan_status.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+
+        self.btn_reset_col_filters = QPushButton("Сбросить фильтры")
+        self.btn_reset_col_filters.setVisible(False)
+        self.btn_reset_col_filters.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_col_filters.clicked.connect(self._clear_filters)
 
         self.btn_bulk_del = QPushButton("Удалить (0)")
         self.btn_bulk_del.setObjectName("DangerBtn")
@@ -2042,42 +2554,19 @@ class InverScanWindow(QMainWindow):
         self.btn_bulk_del.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_bulk_del.clicked.connect(self._on_bulk_delete_btn)
 
-        self.cmb_filter_loc = QComboBox()
-        self.cmb_filter_loc.setFixedWidth(120)
-        self.cmb_filter_loc.addItem("Все локации", "")
-        self.cmb_filter_loc.currentIndexChanged.connect(self._apply_filters)
-
-        self.cmb_filter_dept = QComboBox()
-        self.cmb_filter_dept.setFixedWidth(155)
-        self.cmb_filter_dept.addItem("Все отделы", "")
-        self.cmb_filter_dept.currentIndexChanged.connect(self._apply_filters)
-
-        self.inp_search = QLineEdit()
-        self.inp_search.setPlaceholderText("Поиск")
-        self.inp_search.setFixedWidth(185)
-        self.inp_search.textChanged.connect(self._apply_filters)
-
-        btn_clear_search = QPushButton("✕")
-        btn_clear_search.setFixedWidth(28)
-        btn_clear_search.setToolTip("Сбросить фильтры")
-        btn_clear_search.clicked.connect(self._clear_filters)
-
         s_lay.addWidget(self.lbl_scan_status, 1)
+        s_lay.addWidget(self.btn_reset_col_filters)
         s_lay.addWidget(self.btn_bulk_del)
-        s_lay.addWidget(self.cmb_filter_loc)
-        s_lay.addWidget(self.cmb_filter_dept)
-        s_lay.addWidget(self.inp_search)
-        s_lay.addWidget(btn_clear_search)
         self._sub_bar = sub
         self._sub_bar.installEventFilter(self)
         lay.addWidget(sub)
 
-        # 2.5 Live Last-Scan Banner (280ms flash + Consecutive Streak Counter)
+        # 2.5 Live Last-Scan Banner
         self.live_banner = LiveScanBanner(self)
         self.live_banner.undo_clicked.connect(self._on_undo)
         lay.addWidget(self.live_banner)
 
-        # 3. Main Virtualized Excel Grid
+        # 3. Main Virtualized Excel Grid with Excel Header Column Filters
         self.scan_model = ScanTableModel(self)
         self.table_view = ExcelScanTableView(self.scan_model, self)
         self.table_view.qty_committed.connect(self._on_qty_committed)
@@ -2089,10 +2578,100 @@ class InverScanWindow(QMainWindow):
         self.table_view.return_to_barcode.connect(self._unlock_and_focus_barcode)
         self.table_view.forward_char_to_barcode.connect(self._on_forward_char_to_barcode)
         self.table_view.undo_requested.connect(self._on_undo)
-        self.table_view.horizontalHeader().sectionClicked.connect(lambda _idx: self._unlock_and_focus_barcode())
+        self.table_view.filter_header.filter_clicked.connect(self._open_column_filter_popup)
         lay.addWidget(self.table_view, 1)
 
+        shell.addWidget(ws, 1)
         return page
+
+    def _toggle_sidebar(self) -> None:
+        self._sidebar_collapsed = not self._sidebar_collapsed
+        c = self._sidebar_collapsed
+        self.sidebar.setFixedWidth(64 if c else 244)
+        self.sb_brand_box.setVisible(not c)
+        self.sb_session_card.setVisible(not c)
+        self.lbl_sec_loc.setVisible(not c)
+        self.lbl_loc_sub.setVisible(not c)
+        self.loc_nav_row_w.setVisible(not c)
+        self.lbl_sec_base.setVisible(not c)
+        self.lbl_sb_catalog.setVisible(not c)
+        self.lbl_sync_hint.setVisible(not c)
+
+        if c:
+            self.btn_toggle_zone.setText("")
+            self.btn_load_data.setText("")
+            self.btn_finish.setText("")
+        else:
+            zone = ((self.current_session or {}).get("zone") or "ZAL").upper()
+            self.btn_toggle_zone.setText("  Вернуться в зал" if zone == "SKLAD" else "  Перейти на склад")
+            self.btn_load_data.setText("  Загрузить Data")
+            self.btn_finish.setText("  Закончить пересчёт")
+        self._refresh_sidebar_icons()
+
+    def _refresh_sidebar_icons(self) -> None:
+        dark = getattr(self, "_dark_mode", False)
+        muted = "#94A3B8" if dark else "#475569"
+        green = "#34D399" if dark else "#059669"
+
+        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 16))
+        self.btn_home.setIcon(make_icon("home", muted, 14))
+        self.btn_prev_loc.setIcon(make_icon("chevron_left", muted, 14))
+        self.btn_next_loc.setIcon(make_icon("chevron_right", "#FFFFFF", 14))
+        self.btn_toggle_zone.setIcon(make_icon("warehouse", muted, 16))
+        self.btn_load_data.setIcon(make_icon("database", green, 16))
+        self.btn_home_load_data.setIcon(make_icon("database", green, 15))
+        self.btn_finish.setIcon(make_icon("check", "#FFFFFF", 16))
+        theme_ic = make_icon("sun" if dark else "moon", muted, 16)
+        info_ic = make_icon("info", muted, 16)
+        self.btn_theme.setIcon(theme_ic)
+        self.btn_about.setIcon(info_ic)
+        self.btn_home_theme.setIcon(theme_ic)
+        self.btn_home_about.setIcon(info_ic)
+
+    def _open_column_filter_popup(self, col: int, sec_rect) -> None:
+        if not self.current_session:
+            return
+        vals = self.scan_model.unique_values_for_column(col)
+        col_title = ScanTableModel.HEADERS[col] if 0 <= col < len(ScanTableModel.HEADERS) else ""
+        popup = ExcelColumnFilterPopup(
+            col=col,
+            col_title=col_title,
+            value_counts=vals,
+            active_allowed=self.scan_model.active_allowed_for_col(col),
+            any_filter_active=self.scan_model.has_active_filters(),
+            is_numeric=(col in (COL_QTY, COL_LSP)),
+            dark_mode=getattr(self, "_dark_mode", False),
+            parent=self,
+        )
+        popup.filter_applied.connect(self._on_column_filter_applied)
+        popup.sort_requested.connect(self._on_column_sort_requested)
+        popup.clear_all_requested.connect(self._clear_filters)
+        self._active_filter_popup = popup
+        global_pt = self.table_view.filter_header.mapToGlobal(sec_rect.bottomLeft())
+        popup.show_below(global_pt)
+
+    def _on_column_filter_applied(self, col: int, allowed) -> None:
+        self.scan_model.set_column_filter(col, allowed)
+        self._sync_filter_header_ui()
+        self._update_kpis()
+        self.inp_barcode.setFocus()
+
+    def _on_column_sort_requested(self, col: int, ascending: bool) -> None:
+        self.scan_model.sort_by_column(col, ascending)
+        self._sync_filter_header_ui()
+        self.inp_barcode.setFocus()
+
+    def _sync_filter_header_ui(self) -> None:
+        active_cols = self.scan_model.active_filter_cols()
+        sort_col, sort_asc = self.scan_model.sort_state()
+        self.table_view.filter_header.set_filter_state(active_cols, sort_col, sort_asc)
+        has_any = bool(active_cols) or (sort_col is not None)
+        self.btn_reset_col_filters.setVisible(has_any)
+        # Sync unknown KPI chip state with Status column filter
+        st_allowed = self.scan_model.active_allowed_for_col(COL_STATUS)
+        self.kpi_unk.blockSignals(True)
+        self.kpi_unk.setChecked(st_allowed == {"Не найден"})
+        self.kpi_unk.blockSignals(False)
 
     def _field_lbl(self, text: str) -> QLabel:
         lbl = QLabel(text)
@@ -2353,6 +2932,8 @@ class InverScanWindow(QMainWindow):
         if upd:
             pill_txt += f" ({upd})"
         self.lbl_catalog_pill.setText(pill_txt)
+        if hasattr(self, "lbl_sb_catalog"):
+            self.lbl_sb_catalog.setText(pill_txt)
 
         # Preserve selected branch during silent sync
         prev_branch = self.cmb_branch.currentText() if preserve_selection else ""
@@ -2539,19 +3120,25 @@ class InverScanWindow(QMainWindow):
         if not path_str:
             return
         self.btn_load_data.setEnabled(False)
-        self.btn_load_data.setText("Загрузка...")
+        self.btn_load_data.setText("" if self._sidebar_collapsed else "  Загрузка...")
+        self.btn_home_load_data.setEnabled(False)
+        self.btn_home_load_data.setText("  Загрузка...")
         self._show_alert("Импорт базы товаров...", "info", auto_hide_ms=0)
 
         def _ok(total: int) -> None:
             self.btn_load_data.setEnabled(True)
-            self.btn_load_data.setText("Загрузить Дата")
+            self.btn_load_data.setText("" if self._sidebar_collapsed else "  Загрузить Data")
+            self.btn_home_load_data.setEnabled(True)
+            self.btn_home_load_data.setText("  Загрузить Data")
             self._reload_meta_ui(preserve_selection=True)
             self._refresh_open_session_items()
             self._show_alert(f"База товаров загружена: {total:,} поз. Неизвестные строки перепроверены.".replace(",", " "), "success")
 
         def _err(err: str) -> None:
             self.btn_load_data.setEnabled(True)
-            self.btn_load_data.setText("Загрузить Дата")
+            self.btn_load_data.setText("" if self._sidebar_collapsed else "  Загрузить Data")
+            self.btn_home_load_data.setEnabled(True)
+            self.btn_home_load_data.setText("  Загрузить Data")
             self._show_alert(f"Ошибка загрузки файла: {err}", "danger")
 
         self._start_worker(core_engine.import_catalog_file, _ok, _err, Path(path_str))
@@ -2572,12 +3159,10 @@ class InverScanWindow(QMainWindow):
         self._clear_filters(silent=True)
         self.scan_model.set_items(items)
 
+        self.lbl_session_branch.setText(str(sess.get("branch") or ""))
         self.lbl_session_pill.setText(
-            f"{sess['branch']}  •  {sess.get('target_dept') or 'Все отделы'}  •  {sess['employee']}"
+            f"{sess.get('target_dept') or 'Все отделы'}  •  {sess['employee']}"
         )
-        self.lbl_session_pill.setVisible(True)
-        self.btn_home.setVisible(True)
-        self.btn_finish.setVisible(True)
 
         self._update_location_controls()
         self._refresh_filter_dropdowns()
@@ -2601,9 +3186,7 @@ class InverScanWindow(QMainWindow):
         self._undo_stack.clear()
         self.live_banner.set_idle()
         self.live_banner.set_undo_enabled(False, 0)
-        self.lbl_session_pill.setVisible(False)
-        self.btn_home.setVisible(False)
-        self.btn_finish.setVisible(False)
+        self._clear_filters(silent=True)
         self.stack.setCurrentWidget(self.page_home)
         self._reload_meta_ui(preserve_selection=True)
 
@@ -2619,13 +3202,13 @@ class InverScanWindow(QMainWindow):
         if zone == "SKLAD":
             self.btn_prev_loc.setEnabled(False)
             self.btn_next_loc.setEnabled(False)
-            self.btn_next_loc.setText("След. локация ▶")
-            self.btn_toggle_zone.setText("В зал")
+            self.btn_next_loc.setText("—")
+            self.btn_toggle_zone.setText("" if self._sidebar_collapsed else "  Вернуться в зал")
         else:
             self.btn_prev_loc.setEnabled(num > 1)
             self.btn_next_loc.setEnabled(True)
-            self.btn_next_loc.setText(f"След. локация ({prefix}-{num + 1}) ▶")
-            self.btn_toggle_zone.setText("На склад")
+            self.btn_next_loc.setText(f"{prefix}-{num + 1}")
+            self.btn_toggle_zone.setText("" if self._sidebar_collapsed else "  Перейти на склад")
 
     def _change_loc(self, action: str, prefix: Optional[str] = None) -> None:
         if self._remote_locked:
@@ -2661,9 +3244,11 @@ class InverScanWindow(QMainWindow):
                 self._change_loc("next")
 
     def _on_shortcut_search(self) -> None:
-        if self.stack.currentWidget() is self.page_session:
-            self.inp_search.setFocus()
-            self.inp_search.selectAll()
+        if self.stack.currentWidget() is self.page_session and self.current_session:
+            hh = self.table_view.filter_header
+            sec_x = hh.sectionViewportPosition(COL_NAME)
+            sec_w = hh.sectionSize(COL_NAME)
+            self._open_column_filter_popup(COL_NAME, QRect(sec_x, 0, sec_w, hh.height()))
 
     def eventFilter(self, obj, event) -> bool:
         if (
@@ -2823,8 +3408,75 @@ class InverScanWindow(QMainWindow):
         self.inp_barcode.setFocus()
 
     def _on_bulk_paste(self, clip_text: str) -> None:
-        if not self.current_session:
+        if not self.current_session or self._remote_locked:
             return
+
+        # Excel-style Кол-во multi-cell fill: if selected cells are exclusively in COL_QTY
+        # and clipboard contains 1 (or N) numeric qty values, fill all selected Кол-во cells!
+        sel_cells = self.table_view.selected_excel_cells()
+        if not sel_cells and self.table_view.hasFocus():
+            cur = self.table_view.currentIndex()
+            if cur.isValid() and cur.row() < self.scan_model.real_row_count() and cur.column() == COL_QTY:
+                sel_cells = [(cur.row(), COL_QTY)]
+
+        if sel_cells and all(c == COL_QTY for _, c in sel_cells):
+            raw_lines = [ln.strip() for ln in (clip_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n") if ln.strip()]
+            parsed_qtys: List[float] = []
+            valid_qty_clip = bool(raw_lines)
+            for ln in raw_lines:
+                if "\t" in ln:
+                    valid_qty_clip = False
+                    break
+                token = ln.replace(" ", "").replace(",", ".")
+                try:
+                    val = float(token)
+                except ValueError:
+                    valid_qty_clip = False
+                    break
+                if val <= 0 or val > 9999:
+                    valid_qty_clip = False
+                    break
+                parsed_qtys.append(val)
+
+            if valid_qty_clip and parsed_qtys:
+                rows_sorted = sorted({r for r, _ in sel_cells})
+                db_updates: List[tuple[int, float]] = []
+                model_updates: Dict[int, float] = {}
+                undo_prev: List[tuple[int, float]] = []
+                for idx_i, r in enumerate(rows_sorted):
+                    it = self.scan_model.item_at(r)
+                    if not it:
+                        continue
+                    target_q = parsed_qtys[0] if len(parsed_qtys) == 1 else parsed_qtys[idx_i % len(parsed_qtys)]
+                    iid = int(it["id"])
+                    old_q = float(it.get("quantity") or 1.0)
+                    if abs(old_q - target_q) > 1e-9:
+                        undo_prev.append((iid, old_q))
+                    db_updates.append((iid, target_q))
+                    model_updates[iid] = target_q
+
+                if db_updates:
+                    try:
+                        core_engine.update_scan_qty_bulk(self.current_session["session_id"], db_updates)
+                    except Exception as exc:
+                        self.audio.play_error()
+                        self._show_alert(str(exc), "danger")
+                        return
+                    self.scan_model.update_items_qty_bulk(model_updates)
+                    if undo_prev:
+                        self._push_undo({"type": "qty_bulk", "prev": undo_prev})
+                        self._schedule_smart_sync()
+                    self._update_kpis()
+                    self._update_live_banner(animate=False)
+                    if len(parsed_qtys) == 1:
+                        self._set_scan_status(
+                            f"Заполнено Кол-во ({len(db_updates)} ячеек) → {fmt_qty(parsed_qtys[0])}",
+                            "#15803D",
+                        )
+                    else:
+                        self._set_scan_status(f"Обновлено Кол-во в ячейках: {len(db_updates)}", "#15803D")
+                    return
+
         pairs = parse_clipboard_pairs(clip_text)
         if not pairs:
             return
@@ -3001,6 +3653,15 @@ class InverScanWindow(QMainWindow):
                 self._update_kpis()
                 self._update_live_banner(animate=False)
                 self._set_scan_status(f"Возвращено количество (Ctrl+Z): {fmt_qty(saved)}", "#1D4ED8")
+            elif atype == "qty_bulk":
+                prev_list = action.get("prev") or []
+                if prev_list:
+                    core_engine.update_scan_qty_bulk(sid, prev_list)
+                    self.scan_model.update_items_qty_bulk({int(iid): float(q) for iid, q in prev_list})
+                    self._schedule_smart_sync()
+                    self._update_kpis()
+                    self._update_live_banner(animate=False)
+                    self._set_scan_status(f"Отменена массовая вставка Кол-во (Ctrl+Z): {len(prev_list)} ячеек", "#1D4ED8")
             elif atype == "delete":
                 items = action.get("items") or []
                 if items:
@@ -3025,96 +3686,34 @@ class InverScanWindow(QMainWindow):
             self._smart_sync_timer.start(random.randint(3_000, 5_000))
 
     def _add_filter_dropdown_item(self, item: dict) -> None:
-        loc = item.get("location") or ""
-        if loc and loc not in self._seen_locs:
-            self._seen_locs.add(loc)
-            self.cmb_filter_loc.blockSignals(True)
-            self.cmb_filter_loc.addItem(loc, loc)
-            self.cmb_filter_loc.blockSignals(False)
-        dept = item.get("department") or ""
-        if dept and dept not in self._seen_depts:
-            self._seen_depts.add(dept)
-            self.cmb_filter_dept.blockSignals(True)
-            self.cmb_filter_dept.addItem(dept, dept)
-            self.cmb_filter_dept.blockSignals(False)
+        # Column filter values are computed on-demand when user clicks a header dropdown (pure O(1) during scan!)
+        return
 
     def _refresh_filter_dropdowns(self) -> None:
-        items = self.scan_model.all_items()
-        locs = sorted({it.get("location") or "" for it in items if it.get("location")})
-        depts = sorted({it.get("department") or "" for it in items if it.get("department")})
-        self._seen_locs = set(locs)
-        self._seen_depts = set(depts)
-
-        cur_loc = self.cmb_filter_loc.currentData() or ""
-        self.cmb_filter_loc.blockSignals(True)
-        self.cmb_filter_loc.clear()
-        self.cmb_filter_loc.addItem("Все локации", "")
-        for l in locs:
-            self.cmb_filter_loc.addItem(l, l)
-        idx_l = self.cmb_filter_loc.findData(cur_loc)
-        self.cmb_filter_loc.setCurrentIndex(idx_l if idx_l >= 0 else 0)
-        self.cmb_filter_loc.blockSignals(False)
-
-        cur_dept = self.cmb_filter_dept.currentData() or ""
-        self.cmb_filter_dept.blockSignals(True)
-        self.cmb_filter_dept.clear()
-        self.cmb_filter_dept.addItem("Все отделы", "")
-        self.cmb_filter_dept.addItem("Только неизвестные", "__UNKNOWN__")
-        self.cmb_filter_dept.addItem("Другой отдел", "__OTHER__")
-        for d in depts:
-            self.cmb_filter_dept.addItem(d, d)
-        idx_d = self.cmb_filter_dept.findData(cur_dept)
-        self.cmb_filter_dept.setCurrentIndex(idx_d if idx_d >= 0 else 0)
-        self.cmb_filter_dept.blockSignals(False)
+        self._sync_filter_header_ui()
 
     def _has_active_filters(self) -> bool:
-        return bool(
-            (self.cmb_filter_loc.currentData() or "")
-            or (self.cmb_filter_dept.currentData() or "")
-            or self.inp_search.text().strip()
-            or self.kpi_unk.isChecked()
-        )
+        return self.scan_model.has_active_filters()
 
     def _on_toggle_unknown_filter(self, checked: bool) -> None:
-        self.cmb_filter_dept.blockSignals(True)
         if checked:
-            idx = self.cmb_filter_dept.findData("__UNKNOWN__")
-            if idx >= 0:
-                self.cmb_filter_dept.setCurrentIndex(idx)
+            self.scan_model.set_column_filter(COL_STATUS, {"Не найден"})
         else:
-            if (self.cmb_filter_dept.currentData() or "") == "__UNKNOWN__":
-                self.cmb_filter_dept.setCurrentIndex(0)
-        self.cmb_filter_dept.blockSignals(False)
-        self._apply_filters()
+            if self.scan_model.active_allowed_for_col(COL_STATUS) == {"Не найден"}:
+                self.scan_model.set_column_filter(COL_STATUS, None)
+        self._sync_filter_header_ui()
+        self._update_kpis()
         self.inp_barcode.setFocus()
 
     def _apply_filters(self) -> None:
-        dept_val = self.cmb_filter_dept.currentData() or ""
-        self.kpi_unk.blockSignals(True)
-        self.kpi_unk.setChecked(dept_val == "__UNKNOWN__")
-        self.kpi_unk.blockSignals(False)
-        self.scan_model.set_filters(
-            loc=self.cmb_filter_loc.currentData() or "",
-            dept=dept_val,
-            query=self.inp_search.text(),
-        )
+        self._sync_filter_header_ui()
         self._update_kpis()
 
     def _clear_filters(self, silent: bool = False) -> None:
-        self.cmb_filter_loc.blockSignals(True)
-        self.cmb_filter_dept.blockSignals(True)
-        self.inp_search.blockSignals(True)
-        self.kpi_unk.blockSignals(True)
-        self.cmb_filter_loc.setCurrentIndex(0)
-        self.cmb_filter_dept.setCurrentIndex(0)
-        self.inp_search.clear()
-        self.kpi_unk.setChecked(False)
-        self.cmb_filter_loc.blockSignals(False)
-        self.cmb_filter_dept.blockSignals(False)
-        self.inp_search.blockSignals(False)
-        self.kpi_unk.blockSignals(False)
+        self.scan_model.clear_all_filters()
+        self._sync_filter_header_ui()
         if not silent:
-            self._apply_filters()
+            self._update_kpis()
             self.inp_barcode.setFocus()
 
     def _on_qty_scanner_aborted(self, item_id: int) -> None:
@@ -3142,10 +3741,12 @@ class InverScanWindow(QMainWindow):
     def _apply_theme(self, dark: bool) -> None:
         app = QApplication.instance()
         if app is not None:
+            apply_fusion_palette(app, dark)
             app.setStyleSheet(DARK_QSS if dark else APP_QSS)
-        self.btn_theme.setText("☀️" if dark else "🌙")
         self.scan_model.set_dark_mode(dark)
+        self.table_view.filter_header.set_dark_mode(dark)
         self.live_banner.set_dark_mode(dark)
+        self._refresh_sidebar_icons()
         self._update_live_banner(animate=False)
 
     def activate_from_second_instance(self) -> None:
@@ -3196,18 +3797,18 @@ class InverScanWindow(QMainWindow):
             return
         sid = self.current_session["session_id"]
         self.btn_finish.setEnabled(False)
-        self.btn_finish.setText("Отправка...")
+        self.btn_finish.setText("" if self._sidebar_collapsed else "  Отправка...")
 
         def _ok(res: dict) -> None:
             self.btn_finish.setEnabled(True)
-            self.btn_finish.setText("Закончить пересчёт")
+            self.btn_finish.setText("" if self._sidebar_collapsed else "  Закончить пересчёт")
             lvl = "success" if res.get("uploaded") else "warning"
             self._show_alert(res.get("message", "Сохранено."), lvl, auto_hide_ms=9000)
             self.inp_barcode.setFocus()
 
         def _err(err: str) -> None:
             self.btn_finish.setEnabled(True)
-            self.btn_finish.setText("Закончить пересчёт")
+            self.btn_finish.setText("" if self._sidebar_collapsed else "  Закончить пересчёт")
             self._show_alert(f"Ошибка отправки: {err}", "danger")
 
         self._start_worker(core_engine.finish_session, _ok, _err, sid)
