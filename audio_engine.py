@@ -165,7 +165,8 @@ class AudioEngine:
             pass
 
     def play_ok(self) -> None:
-        self.play("ok")
+        # Отключён по запросу: сканер штрихкодов сам издаёт сигнал при успешном скане
+        return
 
     def play_error(self) -> None:
         self.play("error")
