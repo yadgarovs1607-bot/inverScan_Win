@@ -4,7 +4,7 @@ Replaces QDateEdit + QCalendarWidget cleanly:
 - Immune to global QTableView / QHeaderView / QDateEdit::drop-down QSS bugs
 - Click anywhere on the field to open a crisp custom calendar popup
 - Prev/Next month navigation, Today ("Сегодня") quick button, Russian month/weekday names
-- Auto-adapts to Light & Dark themes (reads window._dark_mode or QApplication palette)
+- Auto-adapts to Light & Dark themes safely (recursion-guarded)
 - Drop-in API compatible with QDateEdit: date(), setDate(), setDisplayFormat(), setCalendarPopup()
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from PySide6.QtCore import QDate, QPoint, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -78,17 +78,14 @@ class _CalendarIconLabel(QWidget):
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
 
-        # Outer rounded box
         path = QPainterPath()
         path.addRoundedRect(QRectF(2.0, 3.5, 14.0, 12.5), 2.5, 2.5)
         p.drawPath(path)
 
-        # Top rings
         p.drawLine(6, 2, 6, 5)
         p.drawLine(12, 2, 12, 5)
-        # Header divider
         p.drawLine(2, 7, 16, 7)
-        # Small day dots
+
         p.setBrush(self._color)
         p.setPen(Qt.PenStyle.NoPen)
         for dx in (5.5, 9.0, 12.5):
@@ -193,7 +190,6 @@ class ModernCalendarPopup(QFrame):
         lay.setContentsMargins(12, 12, 12, 10)
         lay.setSpacing(8)
 
-        # Month / Year Navigation Row
         nav = QHBoxLayout()
         nav.setSpacing(4)
 
@@ -238,7 +234,6 @@ class ModernCalendarPopup(QFrame):
         nav.addWidget(btn_next_y)
         lay.addLayout(nav)
 
-        # Weekday Header Row
         wk_grid = QGridLayout()
         wk_grid.setContentsMargins(0, 0, 0, 0)
         wk_grid.setHorizontalSpacing(4)
@@ -252,7 +247,6 @@ class ModernCalendarPopup(QFrame):
             wk_grid.addWidget(lbl, 0, i)
         lay.addLayout(wk_grid)
 
-        # 6x7 Day Buttons Grid
         self._day_btns: list[QPushButton] = []
         self._btn_dates: list[QDate] = [QDate.currentDate()] * 42
         day_grid = QGridLayout()
@@ -269,7 +263,6 @@ class ModernCalendarPopup(QFrame):
             day_grid.addWidget(btn, idx // 7, idx % 7)
         lay.addLayout(day_grid)
 
-        # Footer: Today button
         div = QFrame()
         div.setFixedHeight(1)
         div.setStyleSheet(f"background-color: {border}; border: none;")
@@ -297,7 +290,6 @@ class ModernCalendarPopup(QFrame):
     def _render_month(self) -> None:
         self.lbl_month_year.setText(f"{MONTHS_RU[self._view_month]} {self._view_year}")
         first_day = QDate(self._view_year, self._view_month, 1)
-        # Qt dayOfWeek: 1=Mon ... 7=Sun
         start_offset = first_day.dayOfWeek() - 1
         grid_start = first_day.addDays(-start_offset)
         today = QDate.currentDate()
@@ -351,7 +343,6 @@ class ModernCalendarPopup(QFrame):
             if x + self.width() > geo.right():
                 x = max(geo.left() + 4, geo.right() - self.width() - 4)
             if y + self.height() > geo.bottom():
-                # Open above the field if near bottom of screen
                 y = max(geo.top() + 4, anchor_top_left.y() - self.height() - 4)
         self.move(x, y)
         self.show()
@@ -371,6 +362,8 @@ class ModernDateEdit(QFrame):
         self._date: QDate = QDate.currentDate()
         self._fmt: str = "dd.MM.yyyy"
         self._dark_mode: Optional[bool] = None
+        self._last_applied_dark: Optional[bool] = None
+        self._updating_style: bool = False
         self._popup: Optional[ModernCalendarPopup] = None
         self._last_closed_ts: float = 0.0
 
@@ -391,7 +384,7 @@ class ModernDateEdit(QFrame):
         lay.addWidget(self._lbl_date, 1)
         lay.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._apply_style()
+        self._apply_style(force=True)
 
     def _is_dark(self) -> bool:
         if self._dark_mode is not None:
@@ -400,32 +393,41 @@ class ModernDateEdit(QFrame):
 
     def set_dark_mode(self, dark: bool) -> None:
         self._dark_mode = bool(dark)
-        self._apply_style()
+        self._apply_style(force=False)
 
-    def _apply_style(self) -> None:
+    def _apply_style(self, force: bool = False) -> None:
+        if self._updating_style:
+            return
         dark = self._is_dark()
-        bg = "#0F172A" if dark else "#FFFFFF"
-        border = "#334155" if dark else "#CBD5E1"
-        hover_bd = "#10B981" if dark else "#059669"
-        fg = "#F8FAFC" if dark else "#0F172A"
-        ic_col = "#94A3B8" if dark else "#475569"
+        if not force and self._last_applied_dark is dark:
+            return
+        self._updating_style = True
+        try:
+            self._last_applied_dark = dark
+            bg = "#0F172A" if dark else "#FFFFFF"
+            border = "#334155" if dark else "#CBD5E1"
+            hover_bd = "#10B981" if dark else "#059669"
+            fg = "#F8FAFC" if dark else "#0F172A"
+            ic_col = "#94A3B8" if dark else "#475569"
 
-        self.setStyleSheet(
-            f"""
-            QFrame#ModernDateEdit {{
-                background-color: {bg};
-                border: 1px solid {border};
-                border-radius: 8px;
-            }}
-            QFrame#ModernDateEdit:hover {{
-                border: 1.5px solid {hover_bd};
-            }}
-            """
-        )
-        self._lbl_date.setStyleSheet(
-            f"color: {fg}; font-size: 9.5pt; font-weight: 500; background: transparent; border: none;"
-        )
-        self._icon.set_color(ic_col)
+            self.setStyleSheet(
+                f"""
+                QFrame#ModernDateEdit {{
+                    background-color: {bg};
+                    border: 1px solid {border};
+                    border-radius: 8px;
+                }}
+                QFrame#ModernDateEdit:hover {{
+                    border: 1.5px solid {hover_bd};
+                }}
+                """
+            )
+            self._lbl_date.setStyleSheet(
+                f"color: {fg}; font-size: 9.5pt; font-weight: 500; background: transparent; border: none;"
+            )
+            self._icon.set_color(ic_col)
+        finally:
+            self._updating_style = False
 
     # --- QDateEdit-compatible API ---
     def date(self) -> QDate:
@@ -444,13 +446,12 @@ class ModernDateEdit(QFrame):
         self._lbl_date.setText(self._date.toString(self._fmt))
 
     def setCalendarPopup(self, _enable: bool) -> None:
-        # Always uses the modern calendar popup
         pass
 
     def _open_popup(self) -> None:
         if (time.monotonic() - self._last_closed_ts) < 0.22:
             return
-        self._apply_style()
+        self._apply_style(force=False)
         popup = ModernCalendarPopup(self._date, dark_mode=self._is_dark(), parent=self)
         popup.date_selected.connect(self.setDate)
         popup.popup_closed.connect(self._on_popup_closed)
@@ -478,11 +479,12 @@ class ModernDateEdit(QFrame):
         super().keyPressEvent(event)
 
     def wheelEvent(self, event) -> None:
-        # Ignore mouse wheel so scrolling the Home page never changes the date accidentally
         event.ignore()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        # Re-sync colors automatically when app QSS/palette switches between Light & Dark mode
-        if event.type() in (event.Type.PaletteChange, event.Type.StyleChange):
-            self._apply_style()
+        if not self._updating_style and event.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._apply_style(force=False)
