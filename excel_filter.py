@@ -1,16 +1,23 @@
 """
 excel_filter.py — Excel-style Column Header Filter & Sort Dropdown for PySide6 QTableView.
-Soft rounded header dropdown buttons, cascading unique values, (Выбрать все),
-live search inside popup, A->Я / Я->A (and numeric) sorting, Light & Dark theme support.
+100% Excel behavior:
+- Click anywhere on column header (except resize edge) to open filter popup
+- Live search updates visible selection; pressing Enter or OK filters ONLY matched & checked items
+- "Добавить выделенный фрагмент в фильтр" when searching on an already-filtered column
+- Click anywhere on a list row to toggle its checkbox
+- Numeric-aware search (12500 matches "12 500")
+- Active sort indicator, OK disabled when 0 items checked, Light & Dark theme support
+- Drop-in compatible with inverscan_qt.py (auto-reads sort state & notifies header on close)
 """
 
 from __future__ import annotations
 
 import re
-from typing import Callable, Dict, List, Optional, Set, Tuple
+import time
+from typing import List, Optional, Set, Tuple
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -44,7 +51,7 @@ def natural_sort_key(text: str):
 
 
 class ExcelFilterHeaderView(QHeaderView):
-    """Horizontal header that paints a soft rounded filter dropdown button on every data column."""
+    """Horizontal header with Excel-style rounded filter dropdown buttons on every data column."""
 
     filter_clicked = Signal(int, QRect)
 
@@ -56,12 +63,19 @@ class ExcelFilterHeaderView(QHeaderView):
         self._sort_asc: bool = True
         self._hover_col: int = -1
         self._dark_mode: bool = False
+        self._last_popup_col: int = -1
+        self._last_popup_closed_ts: float = 0.0
         self.setMouseTracking(True)
         self.setSectionsClickable(True)
 
     def set_dark_mode(self, dark: bool) -> None:
         self._dark_mode = bool(dark)
         self.viewport().update()
+
+    def notify_popup_closed(self, col: int) -> None:
+        """Prevents immediate re-open when user clicks the same header to close popup."""
+        self._last_popup_col = col
+        self._last_popup_closed_ts = time.monotonic()
 
     def set_filter_state(
         self,
@@ -80,15 +94,28 @@ class ExcelFilterHeaderView(QHeaderView):
         y = rect.top() + (rect.height() - sz) // 2
         return QRect(x, y, sz, sz)
 
+    def _is_on_resize_grip(self, pos_x: int, logical_idx: int) -> bool:
+        """Keep interactive column resizing smooth near section borders."""
+        if self.sectionResizeMode(logical_idx) != QHeaderView.ResizeMode.Interactive:
+            return False
+        sec_x = self.sectionViewportPosition(logical_idx)
+        sec_w = self.sectionSize(logical_idx)
+        if abs(pos_x - (sec_x + sec_w)) <= 5:
+            return True
+        if logical_idx > 0 and abs(pos_x - sec_x) <= 5:
+            prev_col = self.logicalIndex(self.visualIndex(logical_idx) - 1)
+            if prev_col >= 0 and self.sectionResizeMode(prev_col) == QHeaderView.ResizeMode.Interactive:
+                return True
+        return False
+
     def paintSection(self, painter: QPainter, rect: QRect, logicalIndex: int) -> None:
         if not rect.isValid():
             return
         painter.save()
-        # Draw base section via Qt style
         super().paintSection(painter, rect, logicalIndex)
         painter.restore()
 
-        if logicalIndex in self._skip_cols or rect.width() < 34:
+        if logicalIndex in self._skip_cols or rect.width() < 28:
             return
 
         painter.save()
@@ -98,7 +125,6 @@ class ExcelFilterHeaderView(QHeaderView):
         is_sorted = self._sort_col == logicalIndex
         is_hovered = self._hover_col == logicalIndex
 
-        # Soft rounded pill background for the dropdown button
         if is_filtered:
             bg = QColor("#065F46" if self._dark_mode else "#D1FAE5")
             border = QColor("#10B981" if self._dark_mode else "#6EE7B7")
@@ -113,43 +139,52 @@ class ExcelFilterHeaderView(QHeaderView):
             fg = QColor("#F8FAFC" if self._dark_mode else "#0F172A")
         else:
             bg = QColor("#162033" if self._dark_mode else "#F1F5F9")
-            border = QColor("#263449" if self._dark_mode else "#E2E8F0")
-            fg = QColor("#94A3B8" if self._dark_mode else "#64748B")
+            border = QColor("#334155" if self._dark_mode else "#CBD5E1")
+            fg = QColor("#94A3B8" if self._dark_mode else "#475569")
 
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(br), 4.5, 4.5)
+        painter.fillPath(path, QBrush(bg))
         painter.setPen(QPen(border, 1.0))
-        painter.setBrush(QBrush(bg))
-        painter.drawRoundedRect(QRectF(br), 5.0, 5.0)
+        painter.drawPath(path)
 
-        # Draw crisp icon inside soft button: funnel if filtered, arrow if sorted, soft chevron otherwise
         cx = br.center().x() + 0.5
         cy = br.center().y() + 0.5
-        pen = QPen(fg, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
 
         if is_filtered:
-            path = QPainterPath()
-            path.moveTo(cx - 4.2, cy - 3.2)
-            path.lineTo(cx + 4.2, cy - 3.2)
-            path.lineTo(cx + 1.2, cy + 0.4)
-            path.lineTo(cx + 1.2, cy + 3.8)
-            path.lineTo(cx - 1.2, cy + 2.6)
-            path.lineTo(cx - 1.2, cy + 0.4)
-            path.closeSubpath()
+            # Draw crisp funnel icon
+            painter.setPen(
+                QPen(fg, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            )
             painter.setBrush(QBrush(fg))
-            painter.drawPath(path)
+            funnel = QPainterPath()
+            funnel.moveTo(cx - 4.5, cy - 3.5)
+            funnel.lineTo(cx + 4.5, cy - 3.5)
+            funnel.lineTo(cx + 1.2, cy + 0.3)
+            funnel.lineTo(cx + 1.2, cy + 4.0)
+            funnel.lineTo(cx - 1.2, cy + 2.8)
+            funnel.lineTo(cx - 1.2, cy + 0.3)
+            funnel.closeSubpath()
+            painter.drawPath(funnel)
         elif is_sorted:
+            # Draw sort arrow (up or down)
+            painter.setPen(
+                QPen(fg, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            )
+            painter.drawLine(QPointF(cx, cy - 4.0), QPointF(cx, cy + 4.0))
             if self._sort_asc:
-                painter.drawLine(QPointF(cx, cy + 3.5), QPointF(cx, cy - 3.5))
-                painter.drawLine(QPointF(cx - 3.0, cy - 0.5), QPointF(cx, cy - 3.5))
-                painter.drawLine(QPointF(cx + 3.0, cy - 0.5), QPointF(cx, cy - 3.5))
+                painter.drawLine(QPointF(cx - 3.2, cy - 1.0), QPointF(cx, cy - 4.2))
+                painter.drawLine(QPointF(cx + 3.2, cy - 1.0), QPointF(cx, cy - 4.2))
             else:
-                painter.drawLine(QPointF(cx, cy - 3.5), QPointF(cx, cy + 3.5))
-                painter.drawLine(QPointF(cx - 3.0, cy + 0.5), QPointF(cx, cy + 3.5))
-                painter.drawLine(QPointF(cx + 3.0, cy + 0.5), QPointF(cx, cy + 3.5))
+                painter.drawLine(QPointF(cx - 3.2, cy + 1.0), QPointF(cx, cy + 4.2))
+                painter.drawLine(QPointF(cx + 3.2, cy + 1.0), QPointF(cx, cy + 4.2))
         else:
-            painter.drawLine(QPointF(cx - 3.2, cy - 1.2), QPointF(cx, cy + 2.0))
-            painter.drawLine(QPointF(cx, cy + 2.0), QPointF(cx + 3.2, cy - 1.2))
+            # Draw clean dropdown chevron
+            painter.setPen(
+                QPen(fg, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            )
+            painter.drawLine(QPointF(cx - 3.4, cy - 1.4), QPointF(cx, cy + 2.2))
+            painter.drawLine(QPointF(cx, cy + 2.2), QPointF(cx + 3.4, cy - 1.4))
 
         painter.restore()
 
@@ -171,45 +206,80 @@ class ExcelFilterHeaderView(QHeaderView):
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
             col = self.logicalIndexAt(pos)
-            if col >= 0 and col not in self._skip_cols:
+            if col >= 0 and col not in self._skip_cols and not self._is_on_resize_grip(pos.x(), col):
+                # Toggle debounce if user just clicked the same column to dismiss popup
+                if col == self._last_popup_col and (time.monotonic() - self._last_popup_closed_ts) < 0.22:
+                    self._last_popup_col = -1
+                    event.accept()
+                    return
                 sec_x = self.sectionViewportPosition(col)
                 sec_w = self.sectionSize(col)
                 sec_rect = QRect(sec_x, 0, sec_w, self.height())
-                # Avoid intercepting column resize handle (last 4px)
-                if pos.x() <= sec_rect.right() - 4:
-                    self.filter_clicked.emit(col, sec_rect)
-                    return
+                self.filter_clicked.emit(col, sec_rect)
+                event.accept()
+                return
         super().mousePressEvent(event)
 
 
 class ExcelColumnFilterPopup(QFrame):
-    """Floating Excel-like column filter & sort popup."""
+    """Excel-style column filter popup with search, (Выбрать все), add-to-filter, and sort."""
 
-    filter_applied = Signal(int, object)  # col, Optional[Set[str]] (None = all / cleared)
+    filter_applied = Signal(int, object)  # col, Optional[Set[str]] (None = clear filter)
     sort_requested = Signal(int, bool)    # col, ascending
     clear_all_requested = Signal()
+    popup_closed = Signal(int)
+
+    MAX_RENDERED_ITEMS = 600
 
     def __init__(
         self,
         col: int,
         col_title: str,
         value_counts: List[Tuple[str, int]],
-        active_allowed: Optional[Set[str]],
-        any_filter_active: bool,
+        active_allowed: Optional[Set[str]] = None,
+        any_filter_active: bool = False,
         is_numeric: bool = False,
         dark_mode: bool = False,
+        current_sort_asc: Optional[bool] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("ExcelFilterPopup")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+
         self._col = col
-        self._value_counts = value_counts
-        self._all_values: List[str] = [v for v, _ in value_counts]
-        self._checked_values: Set[str] = (
-            set(active_allowed) if active_allowed is not None else set(self._all_values)
+        self._is_numeric = is_numeric
+        self._owner_parent = parent
+
+        # Auto-detect active sort state from parent.scan_model if caller didn't pass it
+        if current_sort_asc is None and parent is not None:
+            scan_model = getattr(parent, "scan_model", None)
+            if scan_model is not None and hasattr(scan_model, "sort_state"):
+                try:
+                    sc, sa = scan_model.sort_state()
+                    if sc == col:
+                        current_sort_asc = bool(sa)
+                except Exception:
+                    pass
+
+        self._value_counts: List[Tuple[str, int]] = list(value_counts)
+        self._all_values: List[str] = [v for v, _ in self._value_counts]
+        self._all_values_set: Set[str] = set(self._all_values)
+        self._has_existing_col_filter: bool = active_allowed is not None
+        self._initial_checked: Set[str] = (
+            set(active_allowed) & self._all_values_set
+            if active_allowed is not None
+            else set(self._all_values_set)
         )
+        # Main selection state (used when search box is empty)
+        self._checked_values: Set[str] = set(self._initial_checked)
+        # Search-mode selection state (Excel behavior: when typing search, only matched items are checked)
+        self._search_checked: Set[str] = set()
+        self._in_search_mode: bool = False
+        self._visible_vals: List[str] = []
+
         self._dark = dark_mode
-        self.setFixedWidth(272)
+        self.setFixedWidth(286)
 
         bg = "#151E32" if dark_mode else "#FFFFFF"
         sub = "#0F172A" if dark_mode else "#F8FAFC"
@@ -217,6 +287,8 @@ class ExcelColumnFilterPopup(QFrame):
         fg = "#F8FAFC" if dark_mode else "#0F172A"
         muted = "#94A3B8" if dark_mode else "#475569"
         hover = "#1E293B" if dark_mode else "#F1F5F9"
+        active_bg = "#1E3A8A" if dark_mode else "#EFF6FF"
+        active_fg = "#93C5FD" if dark_mode else "#1D4ED8"
 
         self.setStyleSheet(
             f"""
@@ -237,6 +309,11 @@ class ExcelColumnFilterPopup(QFrame):
             }}
             QPushButton#PopupMenuBtn:hover {{
                 background: {hover};
+            }}
+            QPushButton#PopupMenuBtn[active="true"] {{
+                background: {active_bg};
+                color: {active_fg};
+                font-weight: 700;
             }}
             QPushButton#PopupMenuBtn:disabled {{
                 color: {muted};
@@ -280,20 +357,21 @@ class ExcelColumnFilterPopup(QFrame):
         # Sort buttons
         btn_asc = QPushButton("  Сортировка по возрастанию" if is_numeric else "  Сортировка от А до Я")
         btn_asc.setObjectName("PopupMenuBtn")
-        btn_asc.setIcon(make_icon("sort_asc", muted, 15))
+        btn_asc.setProperty("active", "true" if current_sort_asc is True else "false")
+        btn_asc.setIcon(make_icon("sort_asc", active_fg if current_sort_asc is True else muted, 15))
         btn_asc.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_asc.clicked.connect(lambda: self._emit_sort(True))
 
         btn_desc = QPushButton("  Сортировка по убыванию" if is_numeric else "  Сортировка от Я до А")
         btn_desc.setObjectName("PopupMenuBtn")
-        btn_desc.setIcon(make_icon("sort_desc", muted, 15))
+        btn_desc.setProperty("active", "true" if current_sort_asc is False else "false")
+        btn_desc.setIcon(make_icon("sort_desc", active_fg if current_sort_asc is False else muted, 15))
         btn_desc.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_desc.clicked.connect(lambda: self._emit_sort(False))
 
         lay.addWidget(btn_asc)
         lay.addWidget(btn_desc)
 
-        # Divider
         div1 = QFrame()
         div1.setFixedHeight(1)
         div1.setStyleSheet(f"background: {border};")
@@ -316,26 +394,41 @@ class ExcelColumnFilterPopup(QFrame):
             btn_clear_all.clicked.connect(self._on_clear_all)
             lay.addWidget(btn_clear_all)
 
-        # Search input
+        # Search input (Enter = instant OK, just like Excel!)
         self.inp_search = QLineEdit()
         self.inp_search.setObjectName("PopupSearch")
         self.inp_search.setPlaceholderText("Поиск значения...")
         self.inp_search.setClearButtonEnabled(True)
-        self.inp_search.textChanged.connect(self._populate_list)
+        self.inp_search.textChanged.connect(self._on_search_changed)
+        self.inp_search.returnPressed.connect(self._on_accept)
         lay.addWidget(self.inp_search)
 
-        # (Выбрать все) checkbox
+        # (Выбрать все) / (Выбрать все результаты поиска)
         self.chk_all = QCheckBox("(Выбрать все)")
+        self.chk_all.setTristate(False)
         self.chk_all.setStyleSheet(f"color: {fg}; font-weight: 600; font-size: 9pt; padding-left: 2px;")
         self.chk_all.clicked.connect(self._on_toggle_all)
         lay.addWidget(self.chk_all)
 
-        # Value list
+        # Excel-style "Add current selection to filter" (shown when searching on an already-filtered column)
+        self.chk_add_to_filter = QCheckBox("Добавить выделенный фрагмент в фильтр")
+        self.chk_add_to_filter.setStyleSheet(f"color: {muted}; font-size: 8.5pt; padding-left: 2px;")
+        self.chk_add_to_filter.setVisible(False)
+        lay.addWidget(self.chk_add_to_filter)
+
+        # Value list (click anywhere on row toggles checkbox)
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("PopupList")
-        self.list_widget.setFixedHeight(210)
+        self.list_widget.setFixedHeight(215)
         self.list_widget.itemChanged.connect(self._on_item_changed)
+        self.list_widget.itemClicked.connect(self._on_item_clicked)
         lay.addWidget(self.list_widget)
+
+        # Info hint when list has >600 unique items or 0 matches
+        self.lbl_limit_hint = QLabel("")
+        self.lbl_limit_hint.setStyleSheet(f"color: {muted}; font-size: 8pt; padding-left: 2px;")
+        self.lbl_limit_hint.setVisible(False)
+        lay.addWidget(self.lbl_limit_hint)
 
         # Footer OK / Cancel
         foot = QHBoxLayout()
@@ -344,77 +437,148 @@ class ExcelColumnFilterPopup(QFrame):
         btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(self.close)
 
-        btn_ok = QPushButton("ОК")
-        btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_ok.setStyleSheet(
+        self.btn_ok = QPushButton("ОК")
+        self.btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ok.setStyleSheet(
             "QPushButton { background: #059669; color: #FFFFFF; border: none; border-radius: 7px; padding: 6px 18px; font-weight: 700; }"
             "QPushButton:hover { background: #047857; }"
+            "QPushButton:disabled { background: #94A3B8; color: #E2E8F0; }"
         )
-        btn_ok.clicked.connect(self._on_accept)
+        self.btn_ok.clicked.connect(self._on_accept)
 
         foot.addStretch(1)
         foot.addWidget(btn_cancel)
-        foot.addWidget(btn_ok)
+        foot.addWidget(self.btn_ok)
         lay.addLayout(foot)
 
         self._populate_list("")
 
+    def _active_checked_set(self) -> Set[str]:
+        return self._search_checked if self._in_search_mode else self._checked_values
+
+    def _matches_query(self, val: str, q_low: str, q_compact: str) -> bool:
+        v_low = val.lower()
+        if q_low in v_low:
+            return True
+        if self._is_numeric and q_compact:
+            if q_compact in v_low.replace(" ", "").replace("\u00a0", "").replace(",", "."):
+                return True
+        return False
+
+    def _on_search_changed(self, query: str) -> None:
+        q = (query or "").strip()
+        if q:
+            self._in_search_mode = True
+            self.chk_all.setText("(Выбрать все результаты поиска)")
+            self.chk_add_to_filter.setVisible(self._has_existing_col_filter)
+            # Excel behavior: every new search auto-selects all matching values
+            q_low = q.lower()
+            q_compact = q_low.replace(" ", "").replace(",", ".")
+            self._search_checked = {
+                val for val, _ in self._value_counts if self._matches_query(val, q_low, q_compact)
+            }
+        else:
+            self._in_search_mode = False
+            self.chk_all.setText("(Выбрать все)")
+            self.chk_add_to_filter.setVisible(False)
+        self._populate_list(q)
+
     def _populate_list(self, query: str) -> None:
-        q = (query or "").strip().lower()
+        q_low = (query or "").strip().lower()
+        q_compact = q_low.replace(" ", "").replace(",", ".")
+        checked_set = self._active_checked_set()
+
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
         visible_vals: List[str] = []
-        # Cap rendered checkbox rows at 600 for instant popup open even on 15,000 unique barcodes
         shown = 0
         for val, cnt in self._value_counts:
-            if q and q not in val.lower():
+            if q_low and not self._matches_query(val, q_low, q_compact):
                 continue
             visible_vals.append(val)
-            if shown < 600:
+            if shown < self.MAX_RENDERED_ITEMS:
                 it = QListWidgetItem(f"{val}  ({cnt})")
                 it.setData(Qt.ItemDataRole.UserRole, val)
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(
-                    Qt.CheckState.Checked if val in self._checked_values else Qt.CheckState.Unchecked
+                    Qt.CheckState.Checked if val in checked_set else Qt.CheckState.Unchecked
                 )
                 self.list_widget.addItem(it)
                 shown += 1
         self.list_widget.blockSignals(False)
-        self._visible_vals = visible_vals
-        self._sync_select_all_checkbox()
 
-    def _sync_select_all_checkbox(self) -> None:
-        vis = getattr(self, "_visible_vals", [])
-        if not vis:
-            self.chk_all.setCheckState(Qt.CheckState.Unchecked)
-            return
-        checked_n = sum(1 for v in vis if v in self._checked_values)
-        if checked_n == 0:
-            self.chk_all.setCheckState(Qt.CheckState.Unchecked)
-        elif checked_n == len(vis):
-            self.chk_all.setCheckState(Qt.CheckState.Checked)
+        self._visible_vals = visible_vals
+        if len(visible_vals) > self.MAX_RENDERED_ITEMS:
+            self.lbl_limit_hint.setText(
+                f"Показано {self.MAX_RENDERED_ITEMS} из {len(visible_vals)} — уточните поиск"
+            )
+            self.lbl_limit_hint.setVisible(True)
+        elif not visible_vals:
+            self.lbl_limit_hint.setText("Совпадений не найдено")
+            self.lbl_limit_hint.setVisible(True)
         else:
-            self.chk_all.setCheckState(Qt.CheckState.PartiallyChecked)
+            self.lbl_limit_hint.setVisible(False)
+
+        self._sync_select_all_and_ok()
+
+    def _sync_select_all_and_ok(self) -> None:
+        vis = self._visible_vals
+        checked_set = self._active_checked_set()
+        self.chk_all.blockSignals(True)
+        if not vis:
+            self.chk_all.setTristate(False)
+            self.chk_all.setCheckState(Qt.CheckState.Unchecked)
+            self.btn_ok.setEnabled(False)
+        else:
+            checked_n = sum(1 for v in vis if v in checked_set)
+            if checked_n == 0:
+                self.chk_all.setTristate(False)
+                self.chk_all.setCheckState(Qt.CheckState.Unchecked)
+            elif checked_n == len(vis):
+                self.chk_all.setTristate(False)
+                self.chk_all.setCheckState(Qt.CheckState.Checked)
+            else:
+                self.chk_all.setTristate(True)
+                self.chk_all.setCheckState(Qt.CheckState.PartiallyChecked)
+            # In Excel, OK is enabled only when at least 1 value is selected
+            if self._in_search_mode:
+                self.btn_ok.setEnabled(checked_n > 0)
+            else:
+                self.btn_ok.setEnabled(len(checked_set) > 0)
+        self.chk_all.blockSignals(False)
 
     def _on_toggle_all(self) -> None:
-        vis = getattr(self, "_visible_vals", [])
-        # If currently checked, uncheck all visible; otherwise check all visible
-        all_checked = bool(vis) and all(v in self._checked_values for v in vis)
+        vis = self._visible_vals
+        checked_set = self._active_checked_set()
+        all_checked = bool(vis) and all(v in checked_set for v in vis)
         if all_checked:
             for v in vis:
-                self._checked_values.discard(v)
+                checked_set.discard(v)
         else:
             for v in vis:
-                self._checked_values.add(v)
+                checked_set.add(v)
         self._populate_list(self.inp_search.text())
+
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        """Allow clicking anywhere on the row text to toggle the checkbox (not just the tiny box)."""
+        vp_pos = self.list_widget.viewport().mapFromGlobal(self.cursor().pos())
+        item_rect = self.list_widget.visualItemRect(item)
+        if vp_pos.x() > item_rect.left() + 26:
+            new_state = (
+                Qt.CheckState.Unchecked
+                if item.checkState() == Qt.CheckState.Checked
+                else Qt.CheckState.Checked
+            )
+            item.setCheckState(new_state)
 
     def _on_item_changed(self, item: QListWidgetItem) -> None:
         val = item.data(Qt.ItemDataRole.UserRole)
+        checked_set = self._active_checked_set()
         if item.checkState() == Qt.CheckState.Checked:
-            self._checked_values.add(val)
+            checked_set.add(val)
         else:
-            self._checked_values.discard(val)
-        self._sync_select_all_checkbox()
+            checked_set.discard(val)
+        self._sync_select_all_and_ok()
 
     def _emit_sort(self, ascending: bool) -> None:
         self.sort_requested.emit(self._col, ascending)
@@ -429,12 +593,48 @@ class ExcelColumnFilterPopup(QFrame):
         self.close()
 
     def _on_accept(self) -> None:
+        if not self.btn_ok.isEnabled():
+            return
+        if self._in_search_mode:
+            selected = {v for v in self._visible_vals if v in self._search_checked}
+            if self.chk_add_to_filter.isVisible() and self.chk_add_to_filter.isChecked():
+                selected |= self._initial_checked
+        else:
+            selected = set(self._checked_values)
+
+        if not selected:
+            return
+
         # If every available value is checked, clear filter for this column (fast O(1) mode)
-        if len(self._checked_values) >= len(self._all_values) and set(self._all_values).issubset(self._checked_values):
+        if self._all_values_set and self._all_values_set.issubset(selected):
             self.filter_applied.emit(self._col, None)
         else:
-            self.filter_applied.emit(self._col, set(self._checked_values))
+            self.filter_applied.emit(self._col, selected)
         self.close()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._on_accept()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self.popup_closed.emit(self._col)
+        # Auto-notify parent header for smooth toggle debounce even without modifying inverscan_qt.py
+        if self._owner_parent is not None:
+            tv = getattr(self._owner_parent, "table_view", None)
+            fh = getattr(tv, "filter_header", None) if tv is not None else None
+            if fh is not None and hasattr(fh, "notify_popup_closed"):
+                try:
+                    fh.notify_popup_closed(self._col)
+                except Exception:
+                    pass
+        super().closeEvent(event)
 
     def show_below(self, global_pos: QPoint) -> None:
         self.adjustSize()
