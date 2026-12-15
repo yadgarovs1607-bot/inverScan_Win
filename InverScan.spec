@@ -17,6 +17,7 @@ a = Analysis(
         'ui_icons',
         'excel_filter',
         'date_picker',
+        'updater',
         'python_calamine',
         'openpyxl',
         'requests',
