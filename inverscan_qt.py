@@ -72,6 +72,7 @@ APP_VERSION = "3.0.0"
 from collections import Counter
 from ui_icons import apply_fusion_palette, make_icon
 from excel_filter import ExcelColumnFilterPopup, ExcelFilterHeaderView, natural_sort_key
+from date_picker import ModernDateEdit
 
 DEPARTMENTS = [
     "FMCG",
@@ -2227,7 +2228,7 @@ class InverScanWindow(QMainWindow):
         l_lay.addWidget(self.zal_panel)
 
         l_lay.addWidget(self._field_lbl("Дата"))
-        self.date_edit = QDateEdit()
+        self.date_edit = ModernDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("dd.MM.yyyy")
         self.date_edit.setDate(QDate.currentDate())
