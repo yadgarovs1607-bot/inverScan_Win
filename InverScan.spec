@@ -14,6 +14,9 @@ a = Analysis(
     hiddenimports=[
         'core_engine',
         'audio_engine',
+        'ui_icons',
+        'excel_filter',
+        'date_picker',
         'python_calamine',
         'openpyxl',
         'requests',
