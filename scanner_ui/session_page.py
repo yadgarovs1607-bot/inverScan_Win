@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QRect, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QBoxLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -45,15 +46,18 @@ class SessionPageMixin:
         self.sidebar = QFrame()
         self.sidebar.setObjectName("Sidebar")
         self.sidebar.setFixedWidth(228)
-        sb = QVBoxLayout(self.sidebar)
+        self._sb_lay = QVBoxLayout(self.sidebar)
+        sb = self._sb_lay
         sb.setContentsMargins(8, 8, 8, 8)
         sb.setSpacing(6)
 
-        # Brand + Collapse
-        hdr_row = QHBoxLayout()
+        # Brand + Collapse (switches cleanly to vertical centered when collapsed)
+        self._sb_hdr_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        hdr_row = self._sb_hdr_row
         hdr_row.setContentsMargins(2, 0, 0, 4)
         hdr_row.setSpacing(7)
-        sb_logo = QLabel("IS")
+        self.sb_logo = QLabel("IS")
+        sb_logo = self.sb_logo
         sb_logo.setObjectName("LogoBadge")
         sb_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sb_logo.setFixedSize(28, 28)
@@ -103,14 +107,26 @@ class SessionPageMixin:
         sc_lay.addWidget(self.btn_home)
         sb.addWidget(self.sb_session_card)
 
+        # Compact Home icon button (visible only when sidebar is collapsed)
+        self.btn_home_mini = QPushButton()
+        self.btn_home_mini.setObjectName("NavPill")
+        self.btn_home_mini.setProperty("collapsed", "true")
+        self.btn_home_mini.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_home_mini.setToolTip("На главную")
+        self.btn_home_mini.setVisible(False)
+        self.btn_home_mini.clicked.connect(self._go_home)
+        sb.addWidget(self.btn_home_mini)
+
         # Location Navigator Block
         self.lbl_sec_loc = QLabel("ТЕКУЩАЯ ЛОКАЦИЯ")
         self.lbl_sec_loc.setObjectName("NavSection")
         sb.addWidget(self.lbl_sec_loc)
 
-        loc_card = QFrame()
+        self.loc_card = QFrame()
+        loc_card = self.loc_card
         loc_card.setObjectName("LocCard")
-        lc_lay = QVBoxLayout(loc_card)
+        self._lc_lay = QVBoxLayout(loc_card)
+        lc_lay = self._lc_lay
         lc_lay.setContentsMargins(8, 10, 8, 10)
         lc_lay.setSpacing(2)
         self.lbl_loc_sub = QLabel("Стеллаж / Зона")
@@ -180,7 +196,8 @@ class SessionPageMixin:
         self.btn_finish.clicked.connect(self._on_finish_session)
         sb.addWidget(self.btn_finish)
 
-        foot = QHBoxLayout()
+        self._sb_foot_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        foot = self._sb_foot_row
         foot.setContentsMargins(4, 2, 2, 0)
         foot.setSpacing(6)
         self.lbl_sync_hint = QLabel("Синхр. 3–5с")
@@ -353,18 +370,66 @@ class SessionPageMixin:
         shell.addWidget(ws_scroll, 1)
         return page
 
+    def _sync_loc_badge_text(self) -> None:
+        shelf = str((self.current_session or {}).get("shelf") or "A-1")
+        if self._sidebar_collapsed:
+            short = "СКЛ" if shelf.upper().startswith("СКЛ") or shelf.upper() == "SKLAD" else shelf
+            self.lbl_loc_badge.setText(short)
+            self.loc_card.setToolTip(f"Текущая локация: {shelf}")
+        else:
+            self._sync_loc_badge_text()
+            self.loc_card.setToolTip("")
+
     def _toggle_sidebar(self) -> None:
         self._sidebar_collapsed = not self._sidebar_collapsed
         c = self._sidebar_collapsed
-        self.sidebar.setFixedWidth(54 if c else 228)
+        self.sidebar.setFixedWidth(58 if c else 228)
+        self._sb_lay.setContentsMargins(7, 8, 7, 8) if c else self._sb_lay.setContentsMargins(8, 8, 8, 8)
         self.sb_brand_box.setVisible(not c)
         self.sb_session_card.setVisible(not c)
+        self.btn_home_mini.setVisible(c)
         self.lbl_sec_loc.setVisible(not c)
         self.lbl_loc_sub.setVisible(not c)
         self.loc_nav_row_w.setVisible(not c)
         self.lbl_sec_base.setVisible(not c)
         self.lbl_sb_catalog.setVisible(not c)
         self.lbl_sync_hint.setVisible(not c)
+
+        # Compact location badge when collapsed — zero text clipping!
+        self._lc_lay.setContentsMargins(2, 6, 2, 6) if c else self._lc_lay.setContentsMargins(8, 10, 8, 10)
+        self.lbl_loc_badge.setProperty("compact", "true" if c else "false")
+        self.lbl_loc_badge.style().unpolish(self.lbl_loc_badge)
+        self.lbl_loc_badge.style().polish(self.lbl_loc_badge)
+        self._sync_loc_badge_text()
+
+        # Stack header & footer vertically and centered when collapsed — zero collision
+        if c:
+            self._sb_hdr_row.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._sb_hdr_row.setContentsMargins(0, 0, 0, 4)
+            self._sb_hdr_row.setSpacing(6)
+            self._sb_hdr_row.setAlignment(self.sb_logo, Qt.AlignmentFlag.AlignHCenter)
+            self._sb_hdr_row.setAlignment(self.btn_collapse, Qt.AlignmentFlag.AlignHCenter)
+            self._sb_foot_row.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._sb_foot_row.setContentsMargins(0, 4, 0, 0)
+            self._sb_foot_row.setSpacing(4)
+            self._sb_foot_row.setAlignment(self.btn_theme, Qt.AlignmentFlag.AlignHCenter)
+            self._sb_foot_row.setAlignment(self.btn_about, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            self._sb_hdr_row.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._sb_hdr_row.setContentsMargins(2, 0, 0, 4)
+            self._sb_hdr_row.setSpacing(7)
+            self._sb_hdr_row.setAlignment(self.sb_logo, Qt.AlignmentFlag.AlignVCenter)
+            self._sb_hdr_row.setAlignment(self.btn_collapse, Qt.AlignmentFlag.AlignVCenter)
+            self._sb_foot_row.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._sb_foot_row.setContentsMargins(4, 2, 2, 0)
+            self._sb_foot_row.setSpacing(6)
+            self._sb_foot_row.setAlignment(self.btn_theme, Qt.AlignmentFlag.AlignVCenter)
+            self._sb_foot_row.setAlignment(self.btn_about, Qt.AlignmentFlag.AlignVCenter)
+
+        for b in (self.btn_toggle_zone, self.btn_load_data, self.btn_finish):
+            b.setProperty("collapsed", "true" if c else "false")
+            b.style().unpolish(b)
+            b.style().polish(b)
 
         if c:
             self.btn_toggle_zone.setText("")
@@ -384,6 +449,7 @@ class SessionPageMixin:
 
         self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 16))
         self.btn_home.setIcon(make_icon("home", muted, 14))
+        self.btn_home_mini.setIcon(make_icon("home", muted, 16))
         self.btn_prev_loc.setIcon(make_icon("chevron_left", muted, 14))
         self.btn_next_loc.setIcon(make_icon("chevron_right", "#FFFFFF", 14))
         self.btn_toggle_zone.setIcon(make_icon("warehouse", muted, 16))

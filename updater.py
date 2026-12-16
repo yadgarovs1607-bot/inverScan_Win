@@ -168,7 +168,7 @@ class UpdateDownloadWorker(QThread):
             self.stage_changed.emit("Подключение к серверу обновлений...")
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "InverScanUpdater/1.0.3"},
+                headers={"User-Agent": "InverScanUpdater/1.0.4"},
                 method="GET",
             )
             hasher = hashlib.sha256()

@@ -91,6 +91,11 @@ QLabel#LocBadge {
     font-size: 14pt;
     font-weight: 800;
 }
+QLabel#LocBadge[compact="true"] {
+    font-size: 9pt;
+    font-weight: 800;
+    padding: 0px;
+}
 QLabel#KpiChip, QPushButton#KpiChip {
     background-color: #FFFFFF;
     color: #1F1F1F;
@@ -247,9 +252,18 @@ QPushButton#IconBtn {
     color: #444444;
     border: 1px solid transparent;
     border-radius: 2px;
-    padding: 3px;
+    padding: 0px;
     min-height: 0px;
+    font-weight: 700;
 }
+QPushButton#NavPill[collapsed="true"],
+QPushButton#ExcelGreen[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+    min-height: 32px;
+    max-height: 32px;
+}
+
 QPushButton#IconBtn:hover {
     background: #DCDCDC;
     border-color: #B8B8B8;
@@ -477,6 +491,11 @@ QLabel#LocBadge {
     font-size: 14pt;
     font-weight: 800;
 }
+QLabel#LocBadge[compact="true"] {
+    font-size: 9pt;
+    font-weight: 800;
+    padding: 0px;
+}
 QLabel#KpiChip, QPushButton#KpiChip {
     background-color: #1E1E1E;
     color: #F3F4F6;
@@ -634,9 +653,18 @@ QPushButton#IconBtn {
     color: #A0A0A0;
     border: 1px solid transparent;
     border-radius: 2px;
-    padding: 3px;
+    padding: 0px;
     min-height: 0px;
+    font-weight: 700;
 }
+QPushButton#NavPill[collapsed="true"],
+QPushButton#ExcelGreen[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+    min-height: 32px;
+    max-height: 32px;
+}
+
 QPushButton#IconBtn:hover {
     background: #3E3E42;
     border-color: #555558;
