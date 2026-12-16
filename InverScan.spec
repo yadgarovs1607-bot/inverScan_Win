@@ -1,6 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_submodules
 
 block_cipher = None
+
+hidden_pkgs = [
+    'core_engine',
+    'audio_engine',
+    'ui_icons',
+    'excel_filter',
+    'date_picker',
+    'updater',
+    'python_calamine',
+    'openpyxl',
+    'requests',
+    'PySide6.QtNetwork',
+] + collect_submodules('scanner_ui')
 
 a = Analysis(
     ['inverscan_qt.py'],
@@ -11,18 +25,7 @@ a = Analysis(
         ('LICENSE', '.'),
         ('assets', 'assets'),
     ],
-    hiddenimports=[
-        'core_engine',
-        'audio_engine',
-        'ui_icons',
-        'excel_filter',
-        'date_picker',
-        'updater',
-        'python_calamine',
-        'openpyxl',
-        'requests',
-        'PySide6.QtNetwork',
-    ],
+    hiddenimports=hidden_pkgs,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
