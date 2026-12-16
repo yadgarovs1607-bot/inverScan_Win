@@ -377,7 +377,7 @@ class SessionPageMixin:
             self.lbl_loc_badge.setText(short)
             self.loc_card.setToolTip(f"Текущая локация: {shelf}")
         else:
-            self._sync_loc_badge_text()
+            self.lbl_loc_badge.setText(shelf)
             self.loc_card.setToolTip("")
 
     def _toggle_sidebar(self) -> None:
@@ -736,7 +736,7 @@ class SessionPageMixin:
         prefix = self.current_session.get("loc_prefix") or "A"
         num = int(self.current_session.get("loc_num") or 1)
 
-        self.lbl_loc_badge.setText(shelf)
+        self._sync_loc_badge_text()
         if hasattr(self, "lbl_win_session") and self.current_session:
             self.lbl_win_session.setText(f"{self.current_session.get('branch', '')}  |  {self.current_session.get('employee', '')}  |  {shelf}")
         if zone == "SKLAD":
