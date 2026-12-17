@@ -274,59 +274,9 @@ class InverScanWindow(
             self._unlock_and_focus_barcode()
 
     def _show_about_dialog(self) -> None:
-        dlg = QDialog(self)
-        dlg.setWindowTitle("О программе — InverScan")
-        dlg.setFixedSize(410, 220)
-        lay = QVBoxLayout(dlg)
-        lay.setContentsMargins(16, 16, 16, 14)
-        lay.setSpacing(10)
+        from scanner_ui.about_dialog import AboutDialog
 
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        badge = QLabel("IS")
-        badge.setObjectName("LogoBadge")
-        badge.setFixedSize(38, 38)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_col = QVBoxLayout()
-        title_col.setSpacing(2)
-        lbl_t = QLabel(f"InverScan  v{APP_VERSION}")
-        lbl_t.setStyleSheet("font-size: 12pt; font-weight: 700;")
-        lbl_sub = QLabel("Система инвентаризации и учёта товаров")
-        lbl_sub.setStyleSheet("font-size: 8.5pt; color: #6B7280;")
-        title_col.addWidget(lbl_t)
-        title_col.addWidget(lbl_sub)
-        top.addWidget(badge)
-        top.addLayout(title_col, 1)
-        lay.addLayout(top)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(12, 10, 12, 10)
-        c_lay.setSpacing(4)
-
-        lbl_tech = QLabel("Native Desktop (Qt6 / SQLite WAL)  •  Cloud Sync")
-        lbl_tech.setStyleSheet("font-size: 8.5pt;")
-        lbl_author = QLabel("Автор: Джураев Сардор  •  © 2026")
-        lbl_author.setStyleSheet("font-size: 8pt; color: #6B7280;")
-
-        c_lay.addWidget(lbl_tech)
-        c_lay.addWidget(lbl_author)
-        lay.addWidget(card)
-
-        lay.addStretch(1)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch(1)
-        btn_ok = QPushButton("Закрыть")
-        btn_ok.setObjectName("PrimaryBlue")
-        btn_ok.setFixedWidth(96)
-        btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_ok.clicked.connect(dlg.accept)
-        btn_row.addWidget(btn_ok)
-        lay.addLayout(btn_row)
-
-        dlg.exec()
+        AboutDialog(self, dark=self._dark_mode).exec()
         if self.stack.currentWidget() is self.page_session:
             self.inp_barcode.setFocus()
 
