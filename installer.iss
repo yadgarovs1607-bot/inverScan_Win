@@ -1,5 +1,5 @@
 #define MyAppName "InverScan"
-#define MyAppVersion "1.0.5"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Djurayev Sardor (Senior Auditor)"
 #define MyAppExeName "InverScan.exe"
 
@@ -12,7 +12,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=LICENSE
 OutputDir=dist_installer
-OutputBaseFilename=InverScan_Setup
+OutputBaseFilename=InverScan_Setup_v1.1.0
 SetupIconFile=assets\inverscan.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/normal

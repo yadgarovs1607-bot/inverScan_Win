@@ -4,7 +4,7 @@ from typing import Any, List, Tuple
 
 import core_engine
 
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.1.0"
 SINGLE_INSTANCE_KEY = "InverScan_SingleInstance_v2"
 
 DEPARTMENTS = [
