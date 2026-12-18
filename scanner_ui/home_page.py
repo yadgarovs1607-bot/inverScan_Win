@@ -3,10 +3,12 @@
 from pathlib import Path
 from typing import Any, Dict, List
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -29,6 +31,89 @@ from scanner_ui.constants import APP_VERSION, DEPARTMENTS, LETTERS, fmt_qty
 from ui_icons import make_brand_pixmap, make_icon
 
 
+
+class OfflineConnectionDialog(QDialog):
+    """Модальное окно при отсутствии интернета или связи с сервером на входе в сеанс."""
+
+    RETRY_CODE = 100
+    EXIT_CODE = 200
+
+    def __init__(self, parent: QWidget, dark_mode: bool = False) -> None:
+        super().__init__(parent)
+        self.setModal(True)
+        self.setWindowTitle("Нет связи с сервером")
+        self.setFixedWidth(430)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(10)
+        ic_lbl = QLabel()
+        ic_lbl.setFixedSize(26, 26)
+        ic_col = "#F87171" if dark_mode else "#DC2626"
+        ic_lbl.setPixmap(make_icon("wifi_off", ic_col, 24).pixmap(24, 24))
+        lbl_title = QLabel("Нет подключения к интернету")
+        lbl_title.setStyleSheet(f"font-size: 11.5pt; font-weight: 700; color: {ic_col};")
+        hdr.addWidget(ic_lbl)
+        hdr.addWidget(lbl_title, 1)
+        lay.addLayout(hdr)
+
+        lbl_msg = QLabel(
+            "У вас отсутствует подключение к интернету или потеряна связь с сервером.\n"
+            "Для запуска нового сеанса необходимо активное соединение. "
+            "Проверьте интернет и повторите попытку."
+        )
+        lbl_msg.setWordWrap(True)
+        lbl_msg.setStyleSheet("font-size: 9.2pt;")
+        lay.addWidget(lbl_msg)
+
+        lay.addSpacing(4)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
+        btn_exit = QPushButton("Завершить работу")
+        btn_exit.setObjectName("DangerBtn")
+        btn_exit.setFixedHeight(34)
+        btn_exit.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_exit.clicked.connect(lambda: self.done(self.EXIT_CODE))
+
+        btn_retry = QPushButton("Повторить попытку")
+        btn_retry.setObjectName("OfflineRetryBtn")
+        btn_retry.setFixedHeight(34)
+        btn_retry.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_retry.setDefault(True)
+        btn_retry.clicked.connect(lambda: self.done(self.RETRY_CODE))
+
+        btn_row.addWidget(btn_exit, 1)
+        btn_row.addWidget(btn_retry, 1)
+        lay.addLayout(btn_row)
+
+
+def _is_network_error(err_text: str) -> bool:
+    low = (err_text or "").lower()
+    keywords = (
+        "нет связи",
+        "подключение к интернету",
+        "подключения к интернету",
+        "timed out",
+        "timeout",
+        "connection",
+        "failed to establish",
+        "name or service",
+        "getaddrinfo",
+        "unreachable",
+        "502",
+        "503",
+        "504",
+        "network",
+        "ssl",
+        "remote disconnected",
+    )
+    return any(k in low for k in keywords)
+
+
 class HomePageMixin:
     def _build_home_page(self) -> QWidget:
         home_wrap = QWidget()
@@ -43,12 +128,13 @@ class HomePageMixin:
         h_lay.setContentsMargins(12, 4, 12, 4)
         h_lay.setSpacing(8)
 
-        logo = QLabel()
+        self.home_logo = QLabel()
+        logo = self.home_logo
         logo.setObjectName("LogoBadge")
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         logo.setFixedSize(28, 28)
         logo.setPixmap(make_brand_pixmap("child", 28))
-        title = QLabel("InverScan")
+        title = QLabel("REVIS")
         title.setObjectName("BrandTitle")
         lbl_ver = QLabel(f"v{APP_VERSION}")
         lbl_ver.setObjectName("BrandSub")
@@ -61,9 +147,18 @@ class HomePageMixin:
         self.btn_home_load_data.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_home_load_data.clicked.connect(self._on_import_catalog)
 
+        self.btn_home_refresh = QPushButton()
+        self.btn_home_refresh.setObjectName("SubtleRefreshBtn")
+        self.btn_home_refresh.setFixedSize(28, 28)
+        self.btn_home_refresh.setIconSize(QSize(15, 15))
+        self.btn_home_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_home_refresh.setToolTip("Обновить данные")
+        self.btn_home_refresh.clicked.connect(self._on_manual_refresh)
+
         self.btn_home_theme = QPushButton()
         self.btn_home_theme.setObjectName("IconBtn")
         self.btn_home_theme.setFixedSize(28, 28)
+        self.btn_home_theme.setIconSize(QSize(17, 17))
         self.btn_home_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_home_theme.setToolTip("Тёмная / светлая тема")
         self.btn_home_theme.clicked.connect(self._toggle_dark_mode)
@@ -71,6 +166,7 @@ class HomePageMixin:
         self.btn_home_about = QPushButton()
         self.btn_home_about.setObjectName("IconBtn")
         self.btn_home_about.setFixedSize(28, 28)
+        self.btn_home_about.setIconSize(QSize(17, 17))
         self.btn_home_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_home_about.setToolTip("О программе")
         self.btn_home_about.clicked.connect(self._show_about_dialog)
@@ -82,6 +178,7 @@ class HomePageMixin:
         h_lay.addWidget(self.lbl_catalog_pill)
         h_lay.addStretch(1)
         h_lay.addWidget(self.btn_home_load_data)
+        h_lay.addWidget(self.btn_home_refresh)
         h_lay.addWidget(self.btn_home_theme)
         h_lay.addWidget(self.btn_home_about)
         self._top_header = top
@@ -150,7 +247,7 @@ class HomePageMixin:
         dept_grid.setSpacing(6)
         self.dept_buttons: Dict[str, QPushButton] = {}
         for i, d_name in enumerate(DEPARTMENTS):
-            btn = QPushButton(f" {d_name}")
+            btn = QPushButton(d_name)
             btn.setObjectName("ToggleBtn")
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -336,23 +433,21 @@ class HomePageMixin:
     def _refresh_home_icons(self) -> None:
         dark = getattr(self, "_dark_mode", False)
         muted = "#94A3B8" if dark else "#475569"
-        dept_icon_map = {
-            "FMCG": "dept_fmcg",
-            "Игрушки + Канцтовары": "dept_toys",
-            "Одежда и обувь": "dept_apparel",
-            "Все отделы": "dept_all",
-        }
-        for name, btn in getattr(self, "dept_buttons", {}).items():
-            ic_name = dept_icon_map.get(name, "dept_all")
-            btn.setIcon(make_icon(ic_name, "#FFFFFF" if btn.isChecked() else muted, 15))
+        subtle_ref = "#525D73" if dark else "#94A3B8"
+        if hasattr(self, "btn_home_refresh"):
+            self.btn_home_refresh.setIcon(make_icon("refresh", subtle_ref, 15))
         if hasattr(self, "btn_zone_zal"):
-            self.btn_zone_zal.setIcon(make_icon("store", "#FFFFFF" if self.btn_zone_zal.isChecked() else muted, 15))
+            self.btn_zone_zal.setIconSize(QSize(16, 16))
+            self.btn_zone_zal.setIcon(make_icon("store", "#FFFFFF" if self.btn_zone_zal.isChecked() else muted, 16))
         if hasattr(self, "btn_zone_sklad"):
-            self.btn_zone_sklad.setIcon(make_icon("warehouse", "#FFFFFF" if self.btn_zone_sklad.isChecked() else muted, 15))
+            self.btn_zone_sklad.setIconSize(QSize(16, 16))
+            self.btn_zone_sklad.setIcon(make_icon("warehouse", "#FFFFFF" if self.btn_zone_sklad.isChecked() else muted, 16))
         if hasattr(self, "btn_start_session"):
-            self.btn_start_session.setIcon(make_icon("play", "#FFFFFF", 14))
+            self.btn_start_session.setIconSize(QSize(15, 15))
+            self.btn_start_session.setIcon(make_icon("play", "#FFFFFF", 15))
         if hasattr(self, "btn_resume_go"):
-            self.btn_resume_go.setIcon(make_icon("play", "#FFFFFF", 13))
+            self.btn_resume_go.setIconSize(QSize(14, 14))
+            self.btn_resume_go.setIcon(make_icon("play", "#FFFFFF", 14))
 
     def _select_dept(self, dept_name: str) -> None:
         self.selected_dept = dept_name
@@ -440,6 +535,16 @@ class HomePageMixin:
         def _err(err: str) -> None:
             self.btn_start_session.setEnabled(True)
             self.btn_start_session.setText(" Начать сеанс")
+            if _is_network_error(err):
+                dlg = OfflineConnectionDialog(self, dark_mode=getattr(self, "_dark_mode", False))
+                code = dlg.exec()
+                if code == OfflineConnectionDialog.EXIT_CODE:
+                    app = QApplication.instance()
+                    if app is not None:
+                        app.quit()
+                elif code == OfflineConnectionDialog.RETRY_CODE:
+                    self._on_create_session()
+                return
             self._show_alert(err, "danger")
             self._refresh_taken_letters()
 

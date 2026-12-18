@@ -50,7 +50,7 @@ class AboutDialog(QDialog):
             dark = bool(kwargs["is_dark"])
         is_dark = _detect_dark(parent, dark)
 
-        self.setWindowTitle(f"О программе InverScan v{APP_VERSION}")
+        self.setWindowTitle(f"О программе REVIS v{APP_VERSION}")
         self.setMinimumSize(640, 560)
         self.resize(670, 610)
         self.setModal(True)
@@ -73,10 +73,10 @@ class AboutDialog(QDialog):
         badge = QLabel()
         badge.setFixedSize(38, 38)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setPixmap(make_brand_pixmap("child", 38))
+        badge.setPixmap(make_brand_pixmap("child", 40, dark=is_dark))
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
-        lbl_t = QLabel(f"InverScan v{APP_VERSION}")
+        lbl_t = QLabel(f"REVIS v{APP_VERSION}")
         lbl_t.setStyleSheet(f"font-size: 12pt; font-weight: 800; color: {text_main};")
         lbl_sub = QLabel("Терминал скоростного офлайн-сканирования и инвентаризации (справочник по разделам)")
         lbl_sub.setStyleSheet(f"font-size: 8.5pt; color: {text_muted};")
@@ -151,7 +151,7 @@ class AboutDialog(QDialog):
         ftr = QHBoxLayout()
         ftr.setSpacing(8)
         lbl_meta = QLabel(
-            f"Версия: {APP_VERSION}  •  Автор: Джураев Сардор (Старший аудитор)  •  © 2026 InverScan Platform"
+            f"Версия: {APP_VERSION}  •  Автор: Джураев Сардор (Старший аудитор)  •  © 2026 REVIS Platform"
         )
         lbl_meta.setStyleSheet(f"color: {text_muted}; font-size: 8pt;")
         btn_close = QPushButton("Закрыть")

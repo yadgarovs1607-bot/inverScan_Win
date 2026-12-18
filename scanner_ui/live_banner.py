@@ -50,7 +50,7 @@ class LiveScanBanner(QFrame):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("LiveScanBanner")
-        self.setFixedHeight(56)
+        self.setFixedHeight(68)
 
         self._dark_mode = False
         self._accent_hex = "#CBD5E1"
@@ -68,7 +68,7 @@ class LiveScanBanner(QFrame):
 
         self.lbl_title = QLabel("Ожидание сканирования...")
         self.lbl_title.setStyleSheet(
-            "color: #64748B; font-size: 12.5pt; font-weight: 700; background: transparent;"
+            "color: #64748B; font-size: 13pt; font-weight: 700; background: transparent;"
         )
         self.lbl_sub = QLabel("Последний скан и счётчик повторов появятся здесь")
         self.lbl_sub.setStyleSheet(
@@ -110,8 +110,8 @@ class LiveScanBanner(QFrame):
 
         self.lbl_streak = QLabel("")
         self.lbl_streak.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_streak.setMinimumWidth(64)
-        self.lbl_streak.setFixedHeight(40)
+        self.lbl_streak.setMinimumWidth(88)
+        self.lbl_streak.setFixedHeight(52)
         self.lbl_streak.setVisible(False)
 
         lay.addLayout(txt_col, 1)
@@ -198,7 +198,7 @@ class LiveScanBanner(QFrame):
         self._border_hex = "#E2E8F0"
         self.lbl_title.setText("Ожидание сканирования...")
         self.lbl_title.setStyleSheet(
-            "color: #64748B; font-size: 12.5pt; font-weight: 700; background: transparent;"
+            "color: #64748B; font-size: 13pt; font-weight: 700; background: transparent;"
         )
         self.lbl_sub.setText("Последний скан и счётчик повторов появятся здесь")
         self.lbl_sub.setStyleSheet(
@@ -271,7 +271,7 @@ class LiveScanBanner(QFrame):
 
         self.lbl_title.setText(title_text)
         self.lbl_title.setStyleSheet(
-            f"color: {title_col}; font-size: 12.5pt; font-weight: 700; background: transparent;"
+            f"color: {title_col}; font-size: 13pt; font-weight: 700; background: transparent;"
         )
         self.lbl_sub.setText(sub_text)
         self.lbl_sub.setStyleSheet(
@@ -289,8 +289,8 @@ class LiveScanBanner(QFrame):
                 color: {badge_fg};
                 border: 2px solid {badge_bd};
                 border-radius: 2px;
-                padding: 0 12px;
-                font-size: 20pt;
+                padding: 0 16px;
+                font-size: 28pt;
                 font-weight: 800;
             }}
             """

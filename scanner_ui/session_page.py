@@ -3,7 +3,7 @@
 import random
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -66,7 +66,7 @@ class SessionPageMixin:
         bb_lay = QVBoxLayout(self.sb_brand_box)
         bb_lay.setContentsMargins(0, 0, 0, 0)
         bb_lay.setSpacing(0)
-        lbl_bt = QLabel("InverScan")
+        lbl_bt = QLabel("REVIS")
         lbl_bt.setObjectName("BrandTitle")
         lbl_bs = QLabel(f"Терминал • v{APP_VERSION}")
         lbl_bs.setObjectName("BrandSub")
@@ -76,6 +76,7 @@ class SessionPageMixin:
         self.btn_collapse = QPushButton()
         self.btn_collapse.setObjectName("IconBtn")
         self.btn_collapse.setFixedSize(28, 28)
+        self.btn_collapse.setIconSize(QSize(17, 17))
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setToolTip("Свернуть / развернуть панель")
         self.btn_collapse.clicked.connect(self._toggle_sidebar)
@@ -112,6 +113,7 @@ class SessionPageMixin:
         self.btn_home_mini = QPushButton()
         self.btn_home_mini.setObjectName("NavPill")
         self.btn_home_mini.setProperty("collapsed", "true")
+        self.btn_home_mini.setIconSize(QSize(18, 18))
         self.btn_home_mini.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_home_mini.setToolTip("На главную")
         self.btn_home_mini.setVisible(False)
@@ -159,6 +161,7 @@ class SessionPageMixin:
 
         self.btn_toggle_zone = QPushButton("  Перейти на склад")
         self.btn_toggle_zone.setObjectName("NavPill")
+        self.btn_toggle_zone.setIconSize(QSize(18, 18))
         self.btn_toggle_zone.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_zone.clicked.connect(self._on_toggle_zone)
         sb.addWidget(self.btn_toggle_zone)
@@ -175,6 +178,7 @@ class SessionPageMixin:
 
         self.btn_load_data = QPushButton("  Загрузить Data")
         self.btn_load_data.setObjectName("NavPill")
+        self.btn_load_data.setIconSize(QSize(18, 18))
         self.btn_load_data.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_data.clicked.connect(self._on_import_catalog)
         sb.addWidget(self.btn_load_data)
@@ -194,6 +198,7 @@ class SessionPageMixin:
 
         self.btn_finish = QPushButton("  Закончить пересчёт")
         self.btn_finish.setObjectName("ExcelGreen")
+        self.btn_finish.setIconSize(QSize(18, 18))
         self.btn_finish.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_finish.clicked.connect(self._on_finish_session)
         sb.addWidget(self.btn_finish)
@@ -208,6 +213,7 @@ class SessionPageMixin:
         self.btn_theme = QPushButton()
         self.btn_theme.setObjectName("IconBtn")
         self.btn_theme.setFixedSize(28, 28)
+        self.btn_theme.setIconSize(QSize(17, 17))
         self.btn_theme.setToolTip("Тёмная / светлая тема")
         self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_theme.clicked.connect(self._toggle_dark_mode)
@@ -215,6 +221,7 @@ class SessionPageMixin:
         self.btn_about = QPushButton()
         self.btn_about.setObjectName("IconBtn")
         self.btn_about.setFixedSize(28, 28)
+        self.btn_about.setIconSize(QSize(17, 17))
         self.btn_about.setToolTip("О программе")
         self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_about.clicked.connect(self._show_about_dialog)
@@ -237,30 +244,7 @@ class SessionPageMixin:
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # 0. Dismissible Broadcast Message Banner (from InverScan Control)
-        self.admin_msg_frame = QFrame()
-        self.admin_msg_frame.setObjectName("AdminMsgBanner")
-        self.admin_msg_frame.setVisible(False)
-        am_lay = QHBoxLayout(self.admin_msg_frame)
-        am_lay.setContentsMargins(12, 6, 12, 6)
-        am_lay.setSpacing(8)
-        self.lbl_admin_msg_ic = QLabel()
-        self.lbl_admin_msg_ic.setFixedSize(18, 18)
-        self.lbl_admin_msg_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_admin_msg_ic.setStyleSheet("background: transparent; border: none;")
-        self.lbl_admin_msg = QLabel("")
-        self.lbl_admin_msg.setObjectName("AdminMsgText")
-        self.lbl_admin_msg.setWordWrap(True)
-        self.btn_close_admin_msg = QPushButton()
-        self.btn_close_admin_msg.setObjectName("AdminMsgClose")
-        self.btn_close_admin_msg.setFixedSize(24, 24)
-        self.btn_close_admin_msg.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close_admin_msg.setToolTip("Закрыть сообщение")
-        self.btn_close_admin_msg.clicked.connect(self._dismiss_admin_msg)
-        am_lay.addWidget(self.lbl_admin_msg_ic)
-        am_lay.addWidget(self.lbl_admin_msg, 1)
-        am_lay.addWidget(self.btn_close_admin_msg)
-        lay.addWidget(self.admin_msg_frame)
+        # Broadcast messages from REVIS Control display as bottom-right toast cards
 
         # 1. Compact Classic Win32 Scan Command Bar (Ordered Barcode + Article + KPIs)
         ribbon = QFrame()
@@ -312,7 +296,16 @@ class SessionPageMixin:
         r_lay.addWidget(self.kpi_qty)
         r_lay.addWidget(self.kpi_rows)
         r_lay.addWidget(self.kpi_unk)
+        self.btn_session_refresh = QPushButton()
+        self.btn_session_refresh.setObjectName("SubtleRefreshBtn")
+        self.btn_session_refresh.setFixedSize(26, 26)
+        self.btn_session_refresh.setIconSize(QSize(15, 15))
+        self.btn_session_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_session_refresh.setToolTip("Обновить и синхронизировать")
+        self.btn_session_refresh.clicked.connect(self._on_manual_refresh)
+
         r_lay.addWidget(self.kpi_lsp)
+        r_lay.addWidget(self.btn_session_refresh)
         self._ribbon_bar = ribbon
         self._ribbon_bar.installEventFilter(self)
         lay.addWidget(ribbon)
@@ -448,30 +441,32 @@ class SessionPageMixin:
         dark = getattr(self, "_dark_mode", False)
         muted = "#94A3B8" if dark else "#475569"
         cyan = "#38BDF8" if dark else "#0284C7"
-        msg_ic_col = "#FCA5A5" if dark else "#991B1B"
+        subtle_ref = "#525D73" if dark else "#94A3B8"
 
         zone = ((self.current_session or {}).get("zone") or "ZAL").upper()
         zone_icon = "store" if zone == "SKLAD" else "warehouse"
 
-        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 16))
-        self.btn_home.setIcon(make_icon("home", muted, 14))
-        self.btn_home_mini.setIcon(make_icon("home", muted, 16))
-        self.btn_prev_loc.setIcon(make_icon("chevron_left", muted, 14))
-        self.btn_next_loc.setIcon(make_icon("chevron_right", "#FFFFFF", 14))
-        self.btn_toggle_zone.setIcon(make_icon(zone_icon, muted, 16))
-        self.btn_load_data.setIcon(make_icon("database", cyan, 16))
-        self.btn_home_load_data.setIcon(make_icon("database", cyan, 15))
-        self.btn_finish.setIcon(make_icon("check", "#FFFFFF", 16))
+        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 17))
+        self.btn_home.setIconSize(QSize(16, 16))
+        self.btn_home.setIcon(make_icon("home", muted, 16))
+        self.btn_home_mini.setIcon(make_icon("home", muted, 18))
+        self.btn_prev_loc.setIconSize(QSize(15, 15))
+        self.btn_prev_loc.setIcon(make_icon("chevron_left", muted, 15))
+        self.btn_next_loc.setIconSize(QSize(15, 15))
+        self.btn_next_loc.setIcon(make_icon("chevron_right", "#FFFFFF", 15))
+        self.btn_toggle_zone.setIcon(make_icon(zone_icon, muted, 18))
+        self.btn_load_data.setIcon(make_icon("database", cyan, 18))
+        self.btn_home_load_data.setIconSize(QSize(16, 16))
+        self.btn_home_load_data.setIcon(make_icon("database", cyan, 16))
+        self.btn_finish.setIcon(make_icon("check", "#FFFFFF", 18))
+        if hasattr(self, "btn_session_refresh"):
+            self.btn_session_refresh.setIcon(make_icon("refresh", subtle_ref, 15))
         if hasattr(self, "btn_reset_col_filters"):
-            self.btn_reset_col_filters.setIcon(make_icon("filter", cyan, 13))
+            self.btn_reset_col_filters.setIcon(make_icon("filter", cyan, 14))
         if hasattr(self, "btn_bulk_del"):
-            self.btn_bulk_del.setIcon(make_icon("trash", "#FFFFFF", 13))
-        if hasattr(self, "lbl_admin_msg_ic"):
-            self.lbl_admin_msg_ic.setPixmap(make_icon("megaphone", msg_ic_col, 16).pixmap(16, 16))
-        if hasattr(self, "btn_close_admin_msg"):
-            self.btn_close_admin_msg.setIcon(make_icon("x_close", "#FFFFFF", 12))
-        theme_ic = make_icon("sun" if dark else "moon", muted, 16)
-        info_ic = make_icon("info", muted, 16)
+            self.btn_bulk_del.setIcon(make_icon("trash", "#FFFFFF", 14))
+        theme_ic = make_icon("sun" if dark else "moon", muted, 17)
+        info_ic = make_icon("info", muted, 17)
         self.btn_theme.setIcon(theme_ic)
         self.btn_about.setIcon(info_ic)
         self.btn_home_theme.setIcon(theme_ic)
@@ -555,7 +550,6 @@ class SessionPageMixin:
 
     def _dismiss_admin_msg(self) -> None:
         self._last_dismissed_msg_id = max(self._last_dismissed_msg_id, self._current_admin_msg_id)
-        self.admin_msg_frame.setVisible(False)
         if self.current_session and self.stack.currentWidget() == self.page_session:
             self.inp_barcode.setFocus()
 
@@ -568,6 +562,7 @@ class SessionPageMixin:
         def _ok(_res: dict) -> None:
             self._force_uploading = False
             self._set_scan_status("Сеанс автоматически загружен в бот (по команде контроля)", "#15803D")
+            self._show_alert("Сеанс автоматически загружен в бот (по команде контроля).", "success", title="Выгрузка завершена")
 
         def _err(_e: str) -> None:
             self._force_uploading = False
@@ -606,6 +601,10 @@ class SessionPageMixin:
             self._live_sync_in_progress = False
             if not isinstance(res, dict):
                 return
+            if res.get("status") == "offline":
+                self._set_session_offline(True)
+                return
+            self._set_session_offline(False)
             self._synced_session_id = sid
             self._synced_item_sigs = cur_sigs
             if res.get("deleted"):
@@ -626,8 +625,13 @@ class SessionPageMixin:
             a_mid = int(res.get("admin_msg_id") or 0)
             if a_msg and a_mid > self._last_dismissed_msg_id and a_mid != self._current_admin_msg_id:
                 self._current_admin_msg_id = a_mid
-                self.lbl_admin_msg.setText(f"Сообщение от старшего аудитора: {a_msg}")
-                self.admin_msg_frame.setVisible(True)
+                self._show_alert(
+                    a_msg,
+                    level="danger",
+                    title="Сообщение от старшего аудитора",
+                    key=f"admin_msg_{a_mid}",
+                    on_close=self._dismiss_admin_msg,
+                )
                 try:
                     QApplication.beep()
                 except Exception:
@@ -635,6 +639,7 @@ class SessionPageMixin:
 
         def _err(_e: str) -> None:
             self._live_sync_in_progress = False
+            self._set_session_offline(True)
 
         self._start_worker(
             core_engine.send_live_heartbeat,
@@ -664,6 +669,8 @@ class SessionPageMixin:
         if not isinstance(res, dict):
             return
         status = res.get("status", "offline")
+        if self.current_session:
+            self._set_session_offline(status == "offline")
         changed_any = (
             status == "updated"
             or res.get("branches_changed")
@@ -730,6 +737,7 @@ class SessionPageMixin:
         self.inp_barcode.setFocus()
 
     def _go_home(self) -> None:
+        self._set_session_offline(False)
         self.current_session = None
         self._undo_stack.clear()
         self.live_banner.set_idle()

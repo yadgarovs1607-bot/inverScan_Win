@@ -26,8 +26,9 @@ from scanner_ui.home_page import HomePageMixin
 from scanner_ui.scan_actions import ScanActionsMixin
 from scanner_ui.session_page import SessionPageMixin
 from scanner_ui.themes import APP_QSS, DARK_QSS
+from scanner_ui.toast_manager import ToastManager
 from scanner_ui.workers import TaskWorker
-from ui_icons import apply_fusion_palette, make_icon
+from ui_icons import apply_fusion_palette, make_brand_icon, make_brand_pixmap, make_icon
 from updater import MandatoryUpdateDialog, UpdateCheckWorker
 
 
@@ -39,13 +40,16 @@ class InverScanWindow(
 ):
     def __init__(self, on_release_single_instance: Optional[Callable[[], None]] = None) -> None:
         super().__init__()
-        self.setWindowTitle(f"InverScan v{APP_VERSION}")
+        self.setWindowTitle(f"REVIS v{APP_VERSION}")
         self.resize(1320, 800)
         self.setMinimumSize(820, 520)
 
         icon_path = core_engine.BUNDLE_DIR / "assets" / "inverscan.ico"
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
+        win_icon = QIcon(str(icon_path)) if icon_path.exists() else make_brand_icon("child", 32)
+        self.setWindowIcon(win_icon)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setWindowIcon(win_icon)
 
         self._on_release_single_instance = on_release_single_instance
         self._update_check_worker: Optional[UpdateCheckWorker] = None
@@ -72,6 +76,8 @@ class InverScanWindow(
         self._kpi_unk: int = 0
         self._kpi_total_lsp: float = 0.0
         self._kpi_unk_warn: bool = False
+        self._is_offline_warn_active: bool = False
+        self._offline_dismissed_manual: bool = False
         self._seen_locs: set = set()
         self._seen_depts: set = set()
 
@@ -116,7 +122,7 @@ class InverScanWindow(
             dlg = MandatoryUpdateDialog(
                 parent=self,
                 manifest=manifest,
-                app_name="InverScan",
+                app_name="REVIS",
                 app_kind="child",
                 current_version=APP_VERSION,
                 dark_mode=self._dark_mode,
@@ -141,24 +147,8 @@ class InverScanWindow(
 
         self._sidebar_collapsed = False
 
-        # Non-blocking Alert Banner
-        self.alert_frame = QFrame()
-        self.alert_frame.setObjectName("AlertBanner")
-        self.alert_frame.setProperty("level", "info")
-        self.alert_frame.setVisible(False)
-        a_lay = QHBoxLayout(self.alert_frame)
-        a_lay.setContentsMargins(14, 6, 12, 6)
-        self.lbl_alert = QLabel("")
-        self.lbl_alert.setWordWrap(True)
-        self.btn_close_alert = QPushButton()
-        self.btn_close_alert.setObjectName("IconBtn")
-        self.btn_close_alert.setFixedSize(24, 24)
-        self.btn_close_alert.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close_alert.setToolTip("Закрыть уведомление")
-        self.btn_close_alert.clicked.connect(lambda: self.alert_frame.setVisible(False))
-        a_lay.addWidget(self.lbl_alert, 1)
-        a_lay.addWidget(self.btn_close_alert)
-        main_lay.addWidget(self.alert_frame)
+        # Bottom-right floating corporate toast manager (replaces all top alert banners)
+        self.toast_manager = ToastManager(self)
 
         # Pages Stack (0 = Modern Home / Start Page, 1 = Sidebar Scanning Session)
         self.stack = QStackedWidget()
@@ -187,7 +177,7 @@ class InverScanWindow(
         sep2 = QFrame()
         sep2.setObjectName("StatusSep")
         sep2.setFixedHeight(15)
-        self.lbl_win_ver = QLabel(f"InverScan v{APP_VERSION}")
+        self.lbl_win_ver = QLabel(f"REVIS v{APP_VERSION}")
         self.lbl_win_ver.setObjectName("StatusPane")
 
         sb_lay.addWidget(self.lbl_win_status, 1)
@@ -213,18 +203,76 @@ class InverScanWindow(
     # =========================================================================
     # Helpers: Alerts & Background Workers
     # =========================================================================
-    def _show_alert(self, msg: str, level: str = "info", auto_hide_ms: int = 7000) -> None:
-        self.lbl_alert.setText(msg)
-        self.alert_frame.setProperty("level", level)
-        self.alert_frame.style().unpolish(self.alert_frame)
-        self.alert_frame.style().polish(self.alert_frame)
-        self.alert_frame.setVisible(True)
-        if auto_hide_ms > 0:
-            QTimer.singleShot(auto_hide_ms, lambda m=msg: self._hide_alert_if_same(m))
+    def _show_alert(
+        self,
+        msg: str,
+        level: str = "info",
+        auto_hide_ms: int = 10_000,
+        title: str = "",
+        persistent: bool = False,
+        key: Optional[str] = None,
+        on_close: Optional[Callable[[], None]] = None,
+    ) -> None:
+        hold = 10_000 if (not persistent and auto_hide_ms <= 0) else (10_000 if not persistent else 0)
+        self.toast_manager.show_toast(
+            message=msg,
+            level=level,
+            title=title,
+            hold_ms=hold,
+            persistent=persistent,
+            key=key,
+            on_close=on_close,
+        )
 
-    def _hide_alert_if_same(self, msg: str) -> None:
-        if self.lbl_alert.text() == msg:
-            self.alert_frame.setVisible(False)
+    def _set_session_offline(self, is_offline: bool) -> None:
+        """During active scanning, never show a modal dialog — show a persistent warning toast until sync resumes."""
+        if is_offline:
+            if not self.current_session or self.stack.currentWidget() is not self.page_session:
+                return
+            if not self._is_offline_warn_active and not self._offline_dismissed_manual:
+                self._is_offline_warn_active = True
+
+                def _on_user_close() -> None:
+                    self._is_offline_warn_active = False
+                    self._offline_dismissed_manual = True
+
+                self.toast_manager.show_toast(
+                    message="Вы не подключены к интернету. При завершении пересчёта рекомендуется подключить интернет.",
+                    level="warning",
+                    title="Офлайн-режим",
+                    persistent=True,
+                    key="offline_warn",
+                    on_close=_on_user_close,
+                )
+        else:
+            self._offline_dismissed_manual = False
+            if self._is_offline_warn_active:
+                self._is_offline_warn_active = False
+                self.toast_manager.dismiss_key("offline_warn")
+
+    def _on_manual_refresh(self) -> None:
+        """Unified subtle top refresh button: refreshes active views and triggers immediate sync."""
+        for btn_name in ("btn_home_refresh", "btn_session_refresh"):
+            b = getattr(self, btn_name, None)
+            if b is not None:
+                b.setEnabled(False)
+        if hasattr(self, "lbl_win_status"):
+            self.lbl_win_status.setText("Обновление данных...")
+        self._run_silent_sync(timeout_version=10)
+        if self.current_session and self.stack.currentWidget() is self.page_session:
+            self._refresh_open_session_items()
+            self._run_live_heartbeat()
+        else:
+            self._reload_meta_ui(preserve_selection=True)
+            self._refresh_taken_letters()
+        QTimer.singleShot(
+            900,
+            lambda: [
+                getattr(self, bn).setEnabled(True)
+                for bn in ("btn_home_refresh", "btn_session_refresh")
+                if getattr(self, bn, None) is not None
+            ],
+        )
 
     def _adapt_status_color(self, color: str) -> str:
         if not getattr(self, "_dark_mode", False):
@@ -287,8 +335,13 @@ class InverScanWindow(
         self.live_banner.set_dark_mode(dark)
         if hasattr(self, "date_edit") and hasattr(self.date_edit, "set_dark_mode"):
             self.date_edit.set_dark_mode(dark)
-        if hasattr(self, "btn_close_alert"):
-            self.btn_close_alert.setIcon(make_icon("x_close", "#CBD5E1" if dark else "#475569", 13))
+        if hasattr(self, "toast_manager"):
+            self.toast_manager.set_dark_mode(dark)
+        brand_pm = make_brand_pixmap("child", 28, dark=dark)
+        if hasattr(self, "home_logo"):
+            self.home_logo.setPixmap(brand_pm)
+        if hasattr(self, "sb_logo"):
+            self.sb_logo.setPixmap(brand_pm)
         if hasattr(self, "lbl_scan_status"):
             col = getattr(self, "_last_scan_status_color", "#334155")
             eff = self._adapt_status_color(col)

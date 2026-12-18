@@ -333,9 +333,9 @@ QPushButton#ToggleBtn {
     color: #1F2937;
     border: 1px solid #CBD5E1;
     border-radius: 3px;
-    padding: 5px 8px;
+    padding: 6px 10px;
     font-weight: 600;
-    text-align: left;
+    text-align: center;
 }
 QPushButton#ToggleBtn:hover {
     background-color: #F0F9FF;
@@ -458,6 +458,38 @@ QScrollBar::handle:horizontal {
 }
 QScrollBar::handle:horizontal:hover { background: #94A3B8; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+
+QPushButton#SubtleRefreshBtn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 0px;
+    min-height: 0px;
+}
+QPushButton#SubtleRefreshBtn:hover {
+    background: #E5E9F0;
+    border-color: #CBD5E1;
+}
+QPushButton#SubtleRefreshBtn:pressed {
+    background: #D8E0EA;
+}
+QPushButton#SubtleRefreshBtn:disabled {
+    background: transparent;
+    border-color: transparent;
+}
+QPushButton#OfflineRetryBtn {
+    background-color: #F3F4F6;
+    color: #111827;
+    border: 1px solid #CBD5E1;
+    border-radius: 3px;
+    padding: 6px 16px;
+    font-weight: 700;
+}
+QPushButton#OfflineRetryBtn:hover {
+    background-color: #FFFFFF;
+    border-color: #0284C7;
+    color: #0C233A;
+}
 QToolTip {
     background-color: #0C233A;
     color: #F8FAFC;
@@ -796,9 +828,9 @@ QPushButton#ToggleBtn {
     color: #D1D5DB;
     border: 1px solid #3D4556;
     border-radius: 3px;
-    padding: 5px 8px;
+    padding: 6px 10px;
     font-weight: 600;
-    text-align: left;
+    text-align: center;
 }
 QPushButton#ToggleBtn:hover {
     background-color: #282D37;
@@ -916,6 +948,38 @@ QScrollBar::handle:horizontal {
 }
 QScrollBar::handle:horizontal:hover { background: #525D73; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+
+QPushButton#SubtleRefreshBtn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 0px;
+    min-height: 0px;
+}
+QPushButton#SubtleRefreshBtn:hover {
+    background: #2C323E;
+    border-color: #3D4556;
+}
+QPushButton#SubtleRefreshBtn:pressed {
+    background: #222732;
+}
+QPushButton#SubtleRefreshBtn:disabled {
+    background: transparent;
+    border-color: transparent;
+}
+QPushButton#OfflineRetryBtn {
+    background-color: #181A1F;
+    color: #F3F4F6;
+    border: 1px solid #4B5563;
+    border-radius: 3px;
+    padding: 6px 16px;
+    font-weight: 700;
+}
+QPushButton#OfflineRetryBtn:hover {
+    background-color: #262B36;
+    border-color: #0EA5E9;
+    color: #FFFFFF;
+}
 QToolTip {
     background-color: #262A33;
     color: #F3F4F6;
