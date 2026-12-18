@@ -237,7 +237,7 @@ class ScanActionsMixin:
     def _on_table_selection_changed(self, cell_count: int, is_locked: bool) -> None:
         ids = self.table_view.selected_row_ids()
         if len(ids) > 0:
-            self.btn_bulk_del.setText(f"Удалить ({len(ids)})")
+            self.btn_bulk_del.setText(f" Удалить ({len(ids)})")
             self.btn_bulk_del.setVisible(True)
         else:
             self.btn_bulk_del.setVisible(False)

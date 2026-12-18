@@ -126,9 +126,9 @@ class ExcelFilterHeaderView(QHeaderView):
         is_hovered = self._hover_col == logicalIndex
 
         if is_filtered:
-            bg = QColor("#065F46" if self._dark_mode else "#D1FAE5")
-            border = QColor("#10B981" if self._dark_mode else "#6EE7B7")
-            fg = QColor("#6EE7B7" if self._dark_mode else "#047857")
+            bg = QColor("#0C4A6E" if self._dark_mode else "#E0F2FE")
+            border = QColor("#0EA5E9" if self._dark_mode else "#7DD3FC")
+            fg = QColor("#7DD3FC" if self._dark_mode else "#0369A1")
         elif is_sorted:
             bg = QColor("#1E3A8A" if self._dark_mode else "#DBEAFE")
             border = QColor("#3B82F6" if self._dark_mode else "#93C5FD")
@@ -281,8 +281,8 @@ class ExcelColumnFilterPopup(QFrame):
         self._dark = dark_mode
         self.setFixedWidth(286)
 
-        bg = "#151E32" if dark_mode else "#FFFFFF"
-        sub = "#0F172A" if dark_mode else "#F8FAFC"
+        bg = "#1F232B" if dark_mode else "#FFFFFF"
+        sub = "#181A1F" if dark_mode else "#F8FAFC"
         border = "#334155" if dark_mode else "#CBD5E1"
         fg = "#F8FAFC" if dark_mode else "#0F172A"
         muted = "#94A3B8" if dark_mode else "#475569"
@@ -295,7 +295,7 @@ class ExcelColumnFilterPopup(QFrame):
             QFrame#ExcelFilterPopup {{
                 background: {bg};
                 border: 1px solid {border};
-                border-radius: 10px;
+                border-radius: 5px;
             }}
             QPushButton#PopupMenuBtn {{
                 background: transparent;
@@ -322,18 +322,18 @@ class ExcelColumnFilterPopup(QFrame):
                 background: {sub};
                 color: {fg};
                 border: 1px solid {border};
-                border-radius: 7px;
+                border-radius: 3px;
                 padding: 5px 9px;
                 font-size: 9pt;
             }}
             QLineEdit#PopupSearch:focus {{
-                border: 1.5px solid #10B981;
+                border: 1.5px solid #0284C7;
             }}
             QListWidget#PopupList {{
                 background: {sub};
                 color: {fg};
                 border: 1px solid {border};
-                border-radius: 7px;
+                border-radius: 3px;
                 outline: 0;
                 font-size: 9pt;
             }}
@@ -440,8 +440,8 @@ class ExcelColumnFilterPopup(QFrame):
         self.btn_ok = QPushButton("ОК")
         self.btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ok.setStyleSheet(
-            "QPushButton { background: #059669; color: #FFFFFF; border: none; border-radius: 7px; padding: 6px 18px; font-weight: 700; }"
-            "QPushButton:hover { background: #047857; }"
+            "QPushButton { background: #0284C7; color: #FFFFFF; border: none; border-radius: 3px; padding: 6px 18px; font-weight: 700; }"
+            "QPushButton:hover { background: #0369A1; }"
             "QPushButton:disabled { background: #94A3B8; color: #E2E8F0; }"
         )
         self.btn_ok.clicked.connect(self._on_accept)

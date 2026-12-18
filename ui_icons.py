@@ -1,42 +1,55 @@
 """
-ui_icons.py — Vector monochrome icons (QPainter) + Fusion QPalette helper
+ui_icons.py — Corporate vector icon engine (QPainter) + Windows 10/11 Fusion QPalette helper.
 Zero external asset or QtSvg dependencies; crisp on HiDPI; eliminates Windows Dark Mode Qt6 artifacts.
+Shared across InverScan (Child) and InverScan Control (Admin).
 """
 
+from __future__ import annotations
+
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 
 
-def apply_fusion_palette(app, dark: bool) -> None:
-    """Force Fusion style + complete QPalette so Windows 11 Dark/Light theme never leaks artifacts."""
+def apply_fusion_palette(app, dark: bool, accent_mode: str = "child") -> None:
+    """Force Fusion style + complete QPalette matching Windows 10/11 corporate Light/Dark themes."""
     try:
         app.setStyle("Fusion")
     except Exception:
         pass
 
+    is_admin = str(accent_mode or "").lower() == "admin"
     pal = QPalette()
     if dark:
-        bg_window = QColor("#0B1120")
-        bg_base = QColor("#151E32")
-        bg_alt = QColor("#111827")
-        bg_btn = QColor("#1E293B")
-        fg_main = QColor("#F8FAFC")
-        fg_muted = QColor("#94A3B8")
-        fg_disabled = QColor("#64748B")
-        accent = QColor("#DC2626")
-        tip_bg = QColor("#1E293B")
-        tip_fg = QColor("#F8FAFC")
+        bg_window = QColor("#181A1F")
+        bg_base = QColor("#1E2128")
+        bg_alt = QColor("#22262E")
+        bg_btn = QColor("#282C34")
+        fg_main = QColor("#E5E7EB")
+        fg_muted = QColor("#9CA3AF")
+        fg_disabled = QColor("#6B7280")
+        accent = QColor("#DC2626") if is_admin else QColor("#0EA5E9")
+        tip_bg = QColor("#262A33")
+        tip_fg = QColor("#F3F4F6")
     else:
-        bg_window = QColor("#F1F5F9")
+        bg_window = QColor("#F3F4F6")
         bg_base = QColor("#FFFFFF")
         bg_alt = QColor("#F8FAFC")
         bg_btn = QColor("#FFFFFF")
-        fg_main = QColor("#0F172A")
-        fg_muted = QColor("#475569")
-        fg_disabled = QColor("#94A3B8")
-        accent = QColor("#2563EB")
-        tip_bg = QColor("#0F172A")
-        tip_fg = QColor("#F8FAFC")
+        fg_main = QColor("#111827")
+        fg_muted = QColor("#4B5563")
+        fg_disabled = QColor("#9CA3AF")
+        accent = QColor("#B91C1C") if is_admin else QColor("#0284C7")
+        tip_bg = QColor("#111827")
+        tip_fg = QColor("#F9FAFB")
 
     pal.setColor(QPalette.ColorRole.Window, bg_window)
     pal.setColor(QPalette.ColorRole.WindowText, fg_main)
@@ -64,8 +77,117 @@ def apply_fusion_palette(app, dark: bool) -> None:
     app.setPalette(pal)
 
 
+def make_brand_pixmap(app_kind: str = "child", size: int = 28) -> QPixmap:
+    """Render the corporate InverScan / InverScan Control emblem with HiDPI sharpness."""
+    is_admin = str(app_kind or "").lower() == "admin"
+    dpr = 2
+    px = size * dpr
+    pm = QPixmap(px, px)
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    s = float(size)
+
+    bg_col = QColor("#16181D") if is_admin else QColor("#0C233A")
+    bar_col = QColor("#111318") if is_admin else QColor("#0C233A")
+    accent_col = QColor("#DC2626") if is_admin else QColor("#0EA5E9")
+    white = QColor("#FFFFFF")
+
+    # Rounded-square corporate badge
+    pad = s * 0.03
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(bg_col)
+    p.drawRoundedRect(QRectF(pad, pad, s - 2 * pad, s - 2 * pad), s * 0.22, s * 0.22)
+
+    # Viewfinder brackets
+    p.setBrush(white)
+    bt = max(1.3, s * 0.052)
+    bl = s * 0.19
+    mx = s * 0.145
+    my = s * 0.175
+    # Top-left
+    p.drawRect(QRectF(mx, my, bl, bt))
+    p.drawRect(QRectF(mx, my, bt, bl))
+    # Top-right
+    p.drawRect(QRectF(s - mx - bl, my, bl, bt))
+    p.drawRect(QRectF(s - mx - bt, my, bt, bl))
+    # Bottom-left
+    p.drawRect(QRectF(mx, s - my - bt, bl, bt))
+    p.drawRect(QRectF(mx, s - my - bl, bt, bl))
+    # Bottom-right
+    p.drawRect(QRectF(s - mx - bl, s - my - bt, bl, bt))
+    p.drawRect(QRectF(s - mx - bt, s - my - bl, bt, bl))
+
+    # White barcode target window
+    cx0, cy0 = s * 0.175, s * 0.275
+    cw, ch = s - 2 * cx0, s - 2 * cy0
+    p.drawRoundedRect(QRectF(cx0, cy0, cw, ch), s * 0.05, s * 0.05)
+
+    # High-contrast barcode bars inside target window
+    p.setBrush(bar_col)
+    for bx0, bx1 in ((0.24, 0.30), (0.34, 0.38), (0.42, 0.50), (0.54, 0.59), (0.63, 0.69), (0.72, 0.76)):
+        p.drawRect(QRectF(s * bx0, s * 0.32, s * (bx1 - bx0), s * 0.36))
+
+    # Precision horizontal laser scan beam
+    bh = max(1.6, s * 0.055)
+    p.setBrush(accent_col)
+    p.drawRect(QRectF(s * 0.11, (s - bh) / 2.0, s * 0.78, bh))
+
+    # Admin Danger Red shield in top-right corner
+    if is_admin:
+        scx, scy = s * 0.84, s * 0.16
+        sw, sh = s * 0.14, s * 0.16
+        poly = QPolygonF([
+            QPointF(scx, scy - sh * 0.50),
+            QPointF(scx + sw * 0.50, scy - sh * 0.28),
+            QPointF(scx + sw * 0.46, scy + sh * 0.12),
+            QPointF(scx + sw * 0.22, scy + sh * 0.36),
+            QPointF(scx, scy + sh * 0.52),
+            QPointF(scx - sw * 0.22, scy + sh * 0.36),
+            QPointF(scx - sw * 0.46, scy + sh * 0.12),
+            QPointF(scx - sw * 0.50, scy - sh * 0.28),
+        ])
+        p.setBrush(accent_col)
+        p.drawPolygon(poly)
+
+    p.end()
+    return pm
+
+
+def make_brand_icon(app_kind: str = "child", size: int = 28) -> QIcon:
+    return QIcon(make_brand_pixmap(app_kind=app_kind, size=size))
+
+
+def make_status_dot(color: str = "#16A34A", size: int = 12, ring: bool = False) -> QIcon:
+    """Render a crisp anti-aliased corporate status indicator dot (replaces colored circle emojis)."""
+    dpr = 2
+    px = size * dpr
+    pm = QPixmap(px, px)
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    c = QColor(color)
+    cx = size / 2.0
+    if ring:
+        halo = QColor(c)
+        halo.setAlpha(55)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(QPointF(cx, cx), size * 0.44, size * 0.44)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(c)
+    r = size * (0.28 if ring else 0.34)
+    p.drawEllipse(QPointF(cx, cx), r, r)
+    p.end()
+    return QIcon(pm)
+
+
 def make_icon(name: str, color: str = "#475569", size: int = 16) -> QIcon:
-    """Render a crisp anti-aliased monochrome vector icon on a 24x24 coordinate grid."""
+    """Render a crisp anti-aliased monochrome corporate vector icon on a 24x24 coordinate grid."""
     dpr = 2
     px = size * dpr
     pm = QPixmap(px, px)
@@ -158,6 +280,18 @@ def make_icon(name: str, color: str = "#475569", size: int = 16) -> QIcon:
         p.drawPath(path)
         p.drawLine(QPointF(12, 8.5), QPointF(12, 13))
         p.drawPoint(QPointF(12, 16))
+    elif name == "shield_lock":
+        path = QPainterPath()
+        path.moveTo(12, 3)
+        path.lineTo(19.2, 6)
+        path.lineTo(19.2, 12.2)
+        path.quadTo(19.2, 17.6, 12, 21)
+        path.quadTo(4.8, 17.6, 4.8, 12.2)
+        path.lineTo(4.8, 6)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawRoundedRect(QRectF(9.0, 11.4, 6.0, 4.8), 1.0, 1.0)
+        p.drawArc(QRectF(10.1, 8.6, 3.8, 4.2), 0, 180 * 16)
     elif name == "panel_left":
         p.drawRoundedRect(QRectF(3.5, 4, 17, 16), 2.2, 2.2)
         p.drawLine(QPointF(9, 4), QPointF(9, 20))
@@ -227,7 +361,7 @@ def make_icon(name: str, color: str = "#475569", size: int = 16) -> QIcon:
         p.drawLine(QPointF(19, 6.4), QPointF(19, 17.6))
         p.drawArc(QRectF(5, 10, 14, 4.8), 180 * 16, 180 * 16)
         p.drawArc(QRectF(5, 15.2, 14, 4.8), 180 * 16, 180 * 16)
-    elif name == "check":
+    elif name in ("check", "check_circle"):
         p.drawEllipse(QPointF(12, 12), 8.5, 8.5)
         p.drawLine(QPointF(8.5, 12.2), QPointF(11, 14.8))
         p.drawLine(QPointF(11, 14.8), QPointF(16, 9.2))
@@ -243,6 +377,17 @@ def make_icon(name: str, color: str = "#475569", size: int = 16) -> QIcon:
     elif name == "chevron_right":
         p.drawLine(QPointF(9, 6), QPointF(15, 12))
         p.drawLine(QPointF(15, 12), QPointF(9, 18))
+    elif name == "arrow_right":
+        p.drawLine(QPointF(5, 12), QPointF(19, 12))
+        p.drawLine(QPointF(13.5, 6.5), QPointF(19, 12))
+        p.drawLine(QPointF(13.5, 17.5), QPointF(19, 12))
+    elif name == "play":
+        poly = QPolygonF([QPointF(7.5, 5.5), QPointF(18.5, 12), QPointF(7.5, 18.5)])
+        p.setBrush(col)
+        p.drawPolygon(poly)
+    elif name == "x_close":
+        p.drawLine(QPointF(6.5, 6.5), QPointF(17.5, 17.5))
+        p.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5))
     elif name == "lock":
         p.drawRoundedRect(QRectF(5.5, 11, 13, 9), 2, 2)
         p.drawArc(QRectF(8, 5, 8, 11), 0, 180 * 16)
@@ -283,6 +428,110 @@ def make_icon(name: str, color: str = "#475569", size: int = 16) -> QIcon:
     elif name == "search":
         p.drawEllipse(QPointF(10.5, 10.5), 6, 6)
         p.drawLine(QPointF(15.2, 15.2), QPointF(19.5, 19.5))
+    elif name == "folder_open":
+        path = QPainterPath()
+        path.moveTo(3.5, 7.5)
+        path.lineTo(3.5, 18.5)
+        path.lineTo(20.5, 18.5)
+        path.lineTo(20.5, 9.5)
+        path.lineTo(11.5, 9.5)
+        path.lineTo(9.5, 6.5)
+        path.lineTo(4.5, 6.5)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "bar_chart":
+        p.drawLine(QPointF(4, 19.5), QPointF(20, 19.5))
+        p.drawRect(QRectF(5.5, 12, 3.2, 7.5))
+        p.drawRect(QRectF(10.4, 6.5, 3.2, 13.0))
+        p.drawRect(QRectF(15.3, 9.5, 3.2, 10.0))
+    elif name == "download":
+        p.drawLine(QPointF(12, 4.5), QPointF(12, 15))
+        p.drawLine(QPointF(8.2, 11.2), QPointF(12, 15))
+        p.drawLine(QPointF(15.8, 11.2), QPointF(12, 15))
+        p.drawLine(QPointF(5, 19), QPointF(19, 19))
+    elif name == "coins":
+        p.drawEllipse(QRectF(4.5, 5.5, 11, 4.4))
+        p.drawLine(QPointF(4.5, 7.7), QPointF(4.5, 16.5))
+        p.drawLine(QPointF(15.5, 7.7), QPointF(15.5, 16.5))
+        p.drawArc(QRectF(4.5, 10.0, 11, 4.4), 180 * 16, 180 * 16)
+        p.drawArc(QRectF(4.5, 14.3, 11, 4.4), 180 * 16, 180 * 16)
+        p.drawArc(QRectF(12.5, 10.5, 7.5, 7.5), -90 * 16, 180 * 16)
+    elif name == "map_pin":
+        path = QPainterPath()
+        path.moveTo(12, 20.5)
+        path.cubicTo(6.5, 15.2, 5.5, 12.2, 5.5, 9.5)
+        path.arcTo(QRectF(5.5, 3.5, 13, 12), 180, -180)
+        path.cubicTo(18.5, 12.2, 17.5, 15.2, 12, 20.5)
+        p.drawPath(path)
+        p.drawEllipse(QPointF(12, 9.5), 2.2, 2.2)
+    elif name == "alert_triangle":
+        path = QPainterPath()
+        path.moveTo(12, 4)
+        path.lineTo(20.5, 19)
+        path.lineTo(3.5, 19)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(QPointF(12, 9.5), QPointF(12, 13.8))
+        p.drawPoint(QPointF(12, 16.4))
+    elif name == "user":
+        p.drawEllipse(QPointF(12, 8), 3.6, 3.6)
+        p.drawArc(QRectF(5, 14, 14, 11), 0, 180 * 16)
+    elif name == "clock":
+        p.drawEllipse(QPointF(12, 12), 8.2, 8.2)
+        p.drawLine(QPointF(12, 7.5), QPointF(12, 12))
+        p.drawLine(QPointF(12, 12), QPointF(15.5, 14))
+    elif name == "barcode":
+        for bx in (4.5, 8.0, 10.5, 14.0, 16.5, 19.5):
+            p.drawLine(QPointF(bx, 6), QPointF(bx, 18))
+    elif name == "dept_fmcg":
+        # Crisp corporate shopping basket for FMCG
+        p.drawLine(QPointF(4, 10), QPointF(20, 10))
+        p.drawLine(QPointF(5.5, 10), QPointF(7.2, 18.5))
+        p.drawLine(QPointF(7.2, 18.5), QPointF(16.8, 18.5))
+        p.drawLine(QPointF(16.8, 18.5), QPointF(18.5, 10))
+        p.drawLine(QPointF(8.5, 10), QPointF(10.5, 5.5))
+        p.drawLine(QPointF(15.5, 10), QPointF(13.5, 5.5))
+        p.drawLine(QPointF(10, 13), QPointF(10, 16))
+        p.drawLine(QPointF(14, 13), QPointF(14, 16))
+    elif name == "dept_toys":
+        # Crisp corporate 3D cube / stationery box for Toys & Stationery
+        path = QPainterPath()
+        path.moveTo(12, 4)
+        path.lineTo(19.5, 8)
+        path.lineTo(19.5, 16)
+        path.lineTo(12, 20)
+        path.lineTo(4.5, 16)
+        path.lineTo(4.5, 8)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(QPointF(4.5, 8), QPointF(12, 12))
+        p.drawLine(QPointF(19.5, 8), QPointF(12, 12))
+        p.drawLine(QPointF(12, 12), QPointF(12, 20))
+    elif name == "dept_apparel":
+        # Crisp corporate apparel tag for Clothing & Footwear
+        path = QPainterPath()
+        path.moveTo(4.5, 11.5)
+        path.lineTo(12, 4)
+        path.lineTo(19.5, 4)
+        path.lineTo(19.5, 11.5)
+        path.lineTo(12, 19)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.setBrush(col)
+        p.drawEllipse(QPointF(16, 7.5), 1.3, 1.3)
+    elif name == "dept_all":
+        # Crisp stacked layers for All Departments
+        path = QPainterPath()
+        path.moveTo(12, 4.5)
+        path.lineTo(20, 8.8)
+        path.lineTo(12, 13.1)
+        path.lineTo(4, 8.8)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(QPointF(4, 12.6), QPointF(12, 16.8))
+        p.drawLine(QPointF(12, 16.8), QPointF(20, 12.6))
+        p.drawLine(QPointF(4, 16.0), QPointF(12, 20.2))
+        p.drawLine(QPointF(12, 20.2), QPointF(20, 16.0))
 
     p.end()
     return QIcon(pm)

@@ -32,7 +32,7 @@ from scanner_ui.constants import (
 from scanner_ui.live_banner import LiveScanBanner
 from scanner_ui.table_model import ScanTableModel
 from scanner_ui.table_view import BarcodeLineEdit, ExcelScanTableView
-from ui_icons import make_icon
+from ui_icons import make_brand_pixmap, make_icon
 
 
 class SessionPageMixin:
@@ -56,11 +56,12 @@ class SessionPageMixin:
         hdr_row = self._sb_hdr_row
         hdr_row.setContentsMargins(2, 0, 0, 4)
         hdr_row.setSpacing(7)
-        self.sb_logo = QLabel("IS")
+        self.sb_logo = QLabel()
         sb_logo = self.sb_logo
         sb_logo.setObjectName("LogoBadge")
         sb_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sb_logo.setFixedSize(28, 28)
+        sb_logo.setPixmap(make_brand_pixmap("child", 28))
         self.sb_brand_box = QWidget()
         bb_lay = QVBoxLayout(self.sb_brand_box)
         bb_lay.setContentsMargins(0, 0, 0, 0)
@@ -95,7 +96,7 @@ class SessionPageMixin:
         self.lbl_session_branch.setStyleSheet("font-size: 8.5pt; font-weight: 700;")
         self.lbl_session_branch.setWordWrap(True)
         self.lbl_session_pill = QLabel("")
-        self.lbl_session_pill.setStyleSheet("color: #64748B; font-size: 8pt; font-weight: 600;")
+        self.lbl_session_pill.setObjectName("SidebarMuted")
         self.lbl_session_pill.setWordWrap(True)
 
         self.btn_home = QPushButton("  На главную")
@@ -130,8 +131,8 @@ class SessionPageMixin:
         lc_lay.setContentsMargins(8, 10, 8, 10)
         lc_lay.setSpacing(2)
         self.lbl_loc_sub = QLabel("Стеллаж / Зона")
+        self.lbl_loc_sub.setObjectName("LocSub")
         self.lbl_loc_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_loc_sub.setStyleSheet("color: #059669; font-size: 7.5pt; font-weight: 700;")
         self.lbl_loc_badge = QLabel("A-1")
         self.lbl_loc_badge.setObjectName("LocBadge")
         self.lbl_loc_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -179,7 +180,8 @@ class SessionPageMixin:
         sb.addWidget(self.btn_load_data)
 
         self.lbl_sb_catalog = QLabel("База: 0 поз.")
-        self.lbl_sb_catalog.setStyleSheet("color: #64748B; font-size: 8pt; padding-left: 10px;")
+        self.lbl_sb_catalog.setObjectName("SidebarMuted")
+        self.lbl_sb_catalog.setContentsMargins(10, 0, 0, 0)
         self.lbl_sb_catalog.setWordWrap(True)
         sb.addWidget(self.lbl_sb_catalog)
 
@@ -201,7 +203,7 @@ class SessionPageMixin:
         foot.setContentsMargins(4, 2, 2, 0)
         foot.setSpacing(6)
         self.lbl_sync_hint = QLabel("Синхр. 3–5с")
-        self.lbl_sync_hint.setStyleSheet("color: #64748B; font-size: 8pt; font-weight: 600;")
+        self.lbl_sync_hint.setObjectName("SidebarMuted")
 
         self.btn_theme = QPushButton()
         self.btn_theme.setObjectName("IconBtn")
@@ -237,25 +239,25 @@ class SessionPageMixin:
 
         # 0. Dismissible Broadcast Message Banner (from InverScan Control)
         self.admin_msg_frame = QFrame()
-        self.admin_msg_frame.setStyleSheet(
-            "QFrame { background: #FEE2E2; border-bottom: 2px solid #B91C1C; }"
-        )
+        self.admin_msg_frame.setObjectName("AdminMsgBanner")
         self.admin_msg_frame.setVisible(False)
         am_lay = QHBoxLayout(self.admin_msg_frame)
         am_lay.setContentsMargins(12, 6, 12, 6)
         am_lay.setSpacing(8)
+        self.lbl_admin_msg_ic = QLabel()
+        self.lbl_admin_msg_ic.setFixedSize(18, 18)
+        self.lbl_admin_msg_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_admin_msg_ic.setStyleSheet("background: transparent; border: none;")
         self.lbl_admin_msg = QLabel("")
+        self.lbl_admin_msg.setObjectName("AdminMsgText")
         self.lbl_admin_msg.setWordWrap(True)
-        self.lbl_admin_msg.setStyleSheet("color: #991B1B; font-size: 9.5pt; font-weight: 700; border: none;")
-        self.btn_close_admin_msg = QPushButton("✕")
+        self.btn_close_admin_msg = QPushButton()
+        self.btn_close_admin_msg.setObjectName("AdminMsgClose")
         self.btn_close_admin_msg.setFixedSize(24, 24)
         self.btn_close_admin_msg.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close_admin_msg.setToolTip("Закрыть сообщение")
-        self.btn_close_admin_msg.setStyleSheet(
-            "QPushButton { background: #B91C1C; color: #FFFFFF; border: 1px solid #991B1B; border-radius: 2px; font-weight: 800; padding: 0; min-height: 0; }"
-            "QPushButton:hover { background: #DC2626; }"
-        )
         self.btn_close_admin_msg.clicked.connect(self._dismiss_admin_msg)
+        am_lay.addWidget(self.lbl_admin_msg_ic)
         am_lay.addWidget(self.lbl_admin_msg, 1)
         am_lay.addWidget(self.btn_close_admin_msg)
         lay.addWidget(self.admin_msg_frame)
@@ -326,13 +328,13 @@ class SessionPageMixin:
         self.lbl_scan_status = QLabel("Готов к сканированию")
         self.lbl_scan_status.setStyleSheet("color: #555555; font-size: 8.5pt; font-weight: 600;")
 
-        self.btn_reset_col_filters = QPushButton("Сбросить фильтры")
+        self.btn_reset_col_filters = QPushButton(" Сбросить фильтры")
         self.btn_reset_col_filters.setFixedHeight(22)
         self.btn_reset_col_filters.setVisible(False)
         self.btn_reset_col_filters.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_col_filters.clicked.connect(self._clear_filters)
 
-        self.btn_bulk_del = QPushButton("Удалить (0)")
+        self.btn_bulk_del = QPushButton(" Удалить (0)")
         self.btn_bulk_del.setObjectName("DangerBtn")
         self.btn_bulk_del.setFixedHeight(22)
         self.btn_bulk_del.setVisible(False)
@@ -445,17 +447,29 @@ class SessionPageMixin:
     def _refresh_sidebar_icons(self) -> None:
         dark = getattr(self, "_dark_mode", False)
         muted = "#94A3B8" if dark else "#475569"
-        green = "#34D399" if dark else "#059669"
+        cyan = "#38BDF8" if dark else "#0284C7"
+        msg_ic_col = "#FCA5A5" if dark else "#991B1B"
+
+        zone = ((self.current_session or {}).get("zone") or "ZAL").upper()
+        zone_icon = "store" if zone == "SKLAD" else "warehouse"
 
         self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 16))
         self.btn_home.setIcon(make_icon("home", muted, 14))
         self.btn_home_mini.setIcon(make_icon("home", muted, 16))
         self.btn_prev_loc.setIcon(make_icon("chevron_left", muted, 14))
         self.btn_next_loc.setIcon(make_icon("chevron_right", "#FFFFFF", 14))
-        self.btn_toggle_zone.setIcon(make_icon("warehouse", muted, 16))
-        self.btn_load_data.setIcon(make_icon("database", green, 16))
-        self.btn_home_load_data.setIcon(make_icon("database", green, 15))
+        self.btn_toggle_zone.setIcon(make_icon(zone_icon, muted, 16))
+        self.btn_load_data.setIcon(make_icon("database", cyan, 16))
+        self.btn_home_load_data.setIcon(make_icon("database", cyan, 15))
         self.btn_finish.setIcon(make_icon("check", "#FFFFFF", 16))
+        if hasattr(self, "btn_reset_col_filters"):
+            self.btn_reset_col_filters.setIcon(make_icon("filter", cyan, 13))
+        if hasattr(self, "btn_bulk_del"):
+            self.btn_bulk_del.setIcon(make_icon("trash", "#FFFFFF", 13))
+        if hasattr(self, "lbl_admin_msg_ic"):
+            self.lbl_admin_msg_ic.setPixmap(make_icon("megaphone", msg_ic_col, 16).pixmap(16, 16))
+        if hasattr(self, "btn_close_admin_msg"):
+            self.btn_close_admin_msg.setIcon(make_icon("x_close", "#FFFFFF", 12))
         theme_ic = make_icon("sun" if dark else "moon", muted, 16)
         info_ic = make_icon("info", muted, 16)
         self.btn_theme.setIcon(theme_ic)
@@ -553,7 +567,7 @@ class SessionPageMixin:
 
         def _ok(_res: dict) -> None:
             self._force_uploading = False
-            self._set_scan_status("✅ Сеанс автоматически загружен в бот (по команде контроля)", "#15803D")
+            self._set_scan_status("Сеанс автоматически загружен в бот (по команде контроля)", "#15803D")
 
         def _err(_e: str) -> None:
             self._force_uploading = False
@@ -600,11 +614,11 @@ class SessionPageMixin:
                 except Exception:
                     pass
                 self._go_home()
-                self._show_alert("🧹 Сеанс закрыт и очищен старшим аудитором.", "warning")
+                self._show_alert("Сеанс закрыт и очищен старшим аудитором.", "warning")
                 return
             if res.get("branch_closed"):
                 self._go_home()
-                self._show_alert("🔒 Филиал закрыт администратором. Сканирование остановлено.", "warning")
+                self._show_alert("Филиал закрыт администратором. Сканирование остановлено.", "warning")
                 return
             if res.get("force_upload") and not self._force_uploading:
                 self._run_forced_upload()
@@ -612,7 +626,7 @@ class SessionPageMixin:
             a_mid = int(res.get("admin_msg_id") or 0)
             if a_msg and a_mid > self._last_dismissed_msg_id and a_mid != self._current_admin_msg_id:
                 self._current_admin_msg_id = a_mid
-                self.lbl_admin_msg.setText(f"💬 Сообщение от старшего аудитора: {a_msg}")
+                self.lbl_admin_msg.setText(f"Сообщение от старшего аудитора: {a_msg}")
                 self.admin_msg_frame.setVisible(True)
                 try:
                     QApplication.beep()
@@ -749,6 +763,7 @@ class SessionPageMixin:
             self.btn_next_loc.setEnabled(True)
             self.btn_next_loc.setText(f"{prefix}-{num + 1}")
             self.btn_toggle_zone.setText("" if self._sidebar_collapsed else "  Перейти на склад")
+        self._refresh_sidebar_icons()
 
     def _change_loc(self, action: str, prefix: Optional[str] = None) -> None:
         if not self.current_session:

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 import core_engine
 from date_picker import ModernDateEdit
 from scanner_ui.constants import APP_VERSION, DEPARTMENTS, LETTERS, fmt_qty
+from ui_icons import make_brand_pixmap, make_icon
 
 
 class HomePageMixin:
@@ -42,10 +43,11 @@ class HomePageMixin:
         h_lay.setContentsMargins(12, 4, 12, 4)
         h_lay.setSpacing(8)
 
-        logo = QLabel("IS")
+        logo = QLabel()
         logo.setObjectName("LogoBadge")
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo.setFixedSize(26, 26)
+        logo.setFixedSize(28, 28)
+        logo.setPixmap(make_brand_pixmap("child", 28))
         title = QLabel("InverScan")
         title.setObjectName("BrandTitle")
         lbl_ver = QLabel(f"v{APP_VERSION}")
@@ -104,8 +106,8 @@ class HomePageMixin:
         r_lay = QHBoxLayout(self.resume_card)
         r_lay.setContentsMargins(14, 10, 14, 10)
         self.lbl_resume_info = QLabel("")
-        self.lbl_resume_info.setStyleSheet("color: #1E3A8A; font-weight: 600;")
-        self.btn_resume_go = QPushButton("▶ Продолжить")
+        self.lbl_resume_info.setObjectName("ResumeInfo")
+        self.btn_resume_go = QPushButton(" Продолжить")
         self.btn_resume_go.setObjectName("PrimaryBlue")
         self.btn_resume_go.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_resume_go.clicked.connect(self._on_resume_last_session)
@@ -148,7 +150,7 @@ class HomePageMixin:
         dept_grid.setSpacing(6)
         self.dept_buttons: Dict[str, QPushButton] = {}
         for i, d_name in enumerate(DEPARTMENTS):
-            btn = QPushButton(d_name)
+            btn = QPushButton(f" {d_name}")
             btn.setObjectName("ToggleBtn")
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -161,14 +163,14 @@ class HomePageMixin:
         l_lay.addWidget(self._field_lbl("Зона"))
         zone_row = QHBoxLayout()
         zone_row.setSpacing(6)
-        self.btn_zone_zal = QPushButton("Зал (по стеллажам)")
+        self.btn_zone_zal = QPushButton(" Зал (по стеллажам)")
         self.btn_zone_zal.setObjectName("ToggleBtn")
         self.btn_zone_zal.setCheckable(True)
         self.btn_zone_zal.setChecked(True)
         self.btn_zone_zal.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_zone_zal.clicked.connect(lambda: self._select_zone("ZAL"))
 
-        self.btn_zone_sklad = QPushButton("Склад (без стеллажей)")
+        self.btn_zone_sklad = QPushButton(" Склад (без стеллажей)")
         self.btn_zone_sklad.setObjectName("ToggleBtn")
         self.btn_zone_sklad.setCheckable(True)
         self.btn_zone_sklad.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -200,7 +202,7 @@ class HomePageMixin:
         z_lay.addLayout(letter_grid)
 
         self.lbl_taken_info = QLabel("")
-        self.lbl_taken_info.setStyleSheet("color: #B45309; font-size: 8.5pt;")
+        self.lbl_taken_info.setObjectName("TakenInfo")
         self.lbl_taken_info.setWordWrap(True)
         self.lbl_taken_info.setVisible(False)
         z_lay.addWidget(self.lbl_taken_info)
@@ -214,7 +216,7 @@ class HomePageMixin:
         self.date_edit.setDate(QDate.currentDate())
         l_lay.addWidget(self.date_edit)
 
-        self.btn_start_session = QPushButton("▶ Начать сеанс")
+        self.btn_start_session = QPushButton(" Начать сеанс")
         self.btn_start_session.setObjectName("PrimaryBlue")
         self.btn_start_session.setFixedHeight(32)
         self.btn_start_session.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -331,16 +333,39 @@ class HomePageMixin:
         if not self.current_session:
             self._refresh_taken_letters()
 
+    def _refresh_home_icons(self) -> None:
+        dark = getattr(self, "_dark_mode", False)
+        muted = "#94A3B8" if dark else "#475569"
+        dept_icon_map = {
+            "FMCG": "dept_fmcg",
+            "Игрушки + Канцтовары": "dept_toys",
+            "Одежда и обувь": "dept_apparel",
+            "Все отделы": "dept_all",
+        }
+        for name, btn in getattr(self, "dept_buttons", {}).items():
+            ic_name = dept_icon_map.get(name, "dept_all")
+            btn.setIcon(make_icon(ic_name, "#FFFFFF" if btn.isChecked() else muted, 15))
+        if hasattr(self, "btn_zone_zal"):
+            self.btn_zone_zal.setIcon(make_icon("store", "#FFFFFF" if self.btn_zone_zal.isChecked() else muted, 15))
+        if hasattr(self, "btn_zone_sklad"):
+            self.btn_zone_sklad.setIcon(make_icon("warehouse", "#FFFFFF" if self.btn_zone_sklad.isChecked() else muted, 15))
+        if hasattr(self, "btn_start_session"):
+            self.btn_start_session.setIcon(make_icon("play", "#FFFFFF", 14))
+        if hasattr(self, "btn_resume_go"):
+            self.btn_resume_go.setIcon(make_icon("play", "#FFFFFF", 13))
+
     def _select_dept(self, dept_name: str) -> None:
         self.selected_dept = dept_name
         for name, btn in self.dept_buttons.items():
             btn.setChecked(name == dept_name)
+        self._refresh_home_icons()
         self._refresh_taken_letters()
 
     def _select_zone(self, zone: str) -> None:
         self.selected_zone = zone
         self.btn_zone_zal.setChecked(zone == "ZAL")
         self.btn_zone_sklad.setChecked(zone == "SKLAD")
+        self._refresh_home_icons()
 
     def _select_letter(self, ch: str) -> None:
         if ch in self.taken_letters_map:
@@ -409,12 +434,12 @@ class HomePageMixin:
 
         def _ok(sess: dict) -> None:
             self.btn_start_session.setEnabled(True)
-            self.btn_start_session.setText("▶ Начать сеанс")
+            self.btn_start_session.setText(" Начать сеанс")
             self._open_session(sess["session_id"])
 
         def _err(err: str) -> None:
             self.btn_start_session.setEnabled(True)
-            self.btn_start_session.setText("▶ Начать сеанс")
+            self.btn_start_session.setText(" Начать сеанс")
             self._show_alert(err, "danger")
             self._refresh_taken_letters()
 

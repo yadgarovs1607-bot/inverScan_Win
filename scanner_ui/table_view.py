@@ -48,8 +48,8 @@ class ExcelCellDelegate(QStyledItemDelegate):
     def __init__(self, table_view: "ExcelScanTableView") -> None:
         super().__init__(table_view)
         self._view = table_view
-        self._sel_fill = QColor(16, 124, 65, 38)  # Мягкий Excel-зелёный фон выделения
-        self._active_pen = QPen(QColor("#107C41"), 2)
+        self._sel_fill = QColor(2, 132, 199, 36)  # Мягкий Excel-зелёный фон выделения
+        self._active_pen = QPen(QColor("#0284C7"), 2)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         opt = QStyleOptionViewItem(option)
@@ -277,7 +277,7 @@ class ExcelScanTableView(QTableView):
         ed.setGeometry(rect.adjusted(1, 1, -1, -1))
         ed.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         ed.setStyleSheet(
-            "QLineEdit { background: #FFFFFF; color: #0F172A; border: 2px solid #107C41; "
+            "QLineEdit { background: #FFFFFF; color: #0F172A; border: 2px solid #0284C7; "
             "font-family: 'Segoe UI'; font-size: 10pt; font-weight: 600; padding: 0 4px; }"
         )
         if initial_text is not None:

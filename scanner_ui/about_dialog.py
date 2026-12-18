@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from scanner_ui.constants import APP_VERSION
+from ui_icons import make_brand_pixmap
 
 
 def _detect_dark(parent: Optional[QWidget], dark_arg: Optional[bool]) -> bool:
@@ -54,13 +55,13 @@ class AboutDialog(QDialog):
         self.resize(670, 610)
         self.setModal(True)
 
-        card_bg = "#252526" if is_dark else "#FFFFFF"
-        border = "#3E3E42" if is_dark else "#D0D7DE"
-        text_main = "#E5E7EB" if is_dark else "#1F2937"
-        text_muted = "#9CA3AF" if is_dark else "#6B7280"
-        accent = "#34D399" if is_dark else "#107C41"
-        rel_bg = "#162E22" if is_dark else "#ECFDF5"
-        rel_border = "#236B46" if is_dark else "#A7F3D0"
+        card_bg = "#1F232B" if is_dark else "#FFFFFF"
+        border = "#323846" if is_dark else "#D1D5DB"
+        text_main = "#E5E7EB" if is_dark else "#111827"
+        text_muted = "#94A3B8" if is_dark else "#4B5563"
+        accent = "#38BDF8" if is_dark else "#0284C7"
+        rel_bg = "#0F2438" if is_dark else "#EFF6FF"
+        rel_border = "#1E4B73" if is_dark else "#BAE6FD"
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -69,13 +70,10 @@ class AboutDialog(QDialog):
         # Заголовок
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(10)
-        badge = QLabel("IS")
-        badge.setFixedSize(36, 36)
+        badge = QLabel()
+        badge.setFixedSize(38, 38)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(
-            "background: #107C41; color: #FFFFFF; border: 1px solid #0B5A2E; "
-            "border-radius: 2px; font-size: 11pt; font-weight: 800;"
-        )
+        badge.setPixmap(make_brand_pixmap("child", 38))
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
         lbl_t = QLabel(f"InverScan v{APP_VERSION}")

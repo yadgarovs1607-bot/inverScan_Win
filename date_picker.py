@@ -111,14 +111,14 @@ class ModernCalendarPopup(QFrame):
         self._dark: bool = bool(dark_mode)
         self.setFixedWidth(284)
 
-        bg = "#151E32" if self._dark else "#FFFFFF"
+        bg = "#1F232B" if self._dark else "#FFFFFF"
         border = "#334155" if self._dark else "#CBD5E1"
         fg = "#F8FAFC" if self._dark else "#0F172A"
         muted = "#94A3B8" if self._dark else "#64748B"
         other_fg = "#475569" if self._dark else "#CBD5E1"
         hover_bg = "#1E293B" if self._dark else "#F1F5F9"
-        today_bd = "#10B981" if self._dark else "#059669"
-        sel_bg = "#059669"
+        today_bd = "#38BDF8" if self._dark else "#0284C7"
+        sel_bg = "#0284C7"
         wknd_fg = "#F87171" if self._dark else "#DC2626"
 
         self.setStyleSheet(
@@ -126,13 +126,13 @@ class ModernCalendarPopup(QFrame):
             QFrame#ModernCalendarPopup {{
                 background-color: {bg};
                 border: 1px solid {border};
-                border-radius: 12px;
+                border-radius: 6px;
             }}
             QPushButton#CalNavBtn {{
                 background: transparent;
                 color: {fg};
                 border: 1px solid transparent;
-                border-radius: 7px;
+                border-radius: 3px;
                 padding: 0px;
                 font-size: 11pt;
                 font-weight: 700;
@@ -145,7 +145,7 @@ class ModernCalendarPopup(QFrame):
                 background: transparent;
                 color: {fg};
                 border: 1px solid transparent;
-                border-radius: 7px;
+                border-radius: 3px;
                 padding: 0px;
                 font-size: 9pt;
                 font-weight: 600;
@@ -175,7 +175,7 @@ class ModernCalendarPopup(QFrame):
                 background: transparent;
                 color: {today_bd};
                 border: 1px solid {border};
-                border-radius: 7px;
+                border-radius: 3px;
                 padding: 4px 12px;
                 font-size: 8.5pt;
                 font-weight: 700;
@@ -404,9 +404,9 @@ class ModernDateEdit(QFrame):
         self._updating_style = True
         try:
             self._last_applied_dark = dark
-            bg = "#0F172A" if dark else "#FFFFFF"
+            bg = "#181A1F" if dark else "#FFFFFF"
             border = "#334155" if dark else "#CBD5E1"
-            hover_bd = "#10B981" if dark else "#059669"
+            hover_bd = "#0EA5E9" if dark else "#0284C7"
             fg = "#F8FAFC" if dark else "#0F172A"
             ic_col = "#94A3B8" if dark else "#475569"
 
@@ -415,7 +415,7 @@ class ModernDateEdit(QFrame):
                 QFrame#ModernDateEdit {{
                     background-color: {bg};
                     border: 1px solid {border};
-                    border-radius: 8px;
+                    border-radius: 3px;
                 }}
                 QFrame#ModernDateEdit:hover {{
                     border: 1.5px solid {hover_bd};

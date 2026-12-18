@@ -27,7 +27,7 @@ from scanner_ui.scan_actions import ScanActionsMixin
 from scanner_ui.session_page import SessionPageMixin
 from scanner_ui.themes import APP_QSS, DARK_QSS
 from scanner_ui.workers import TaskWorker
-from ui_icons import apply_fusion_palette
+from ui_icons import apply_fusion_palette, make_icon
 from updater import MandatoryUpdateDialog, UpdateCheckWorker
 
 
@@ -150,12 +150,14 @@ class InverScanWindow(
         a_lay.setContentsMargins(14, 6, 12, 6)
         self.lbl_alert = QLabel("")
         self.lbl_alert.setWordWrap(True)
-        btn_close_alert = QPushButton("✕")
-        btn_close_alert.setFixedSize(24, 24)
-        btn_close_alert.setStyleSheet("border: none; background: transparent; font-weight: 700;")
-        btn_close_alert.clicked.connect(lambda: self.alert_frame.setVisible(False))
+        self.btn_close_alert = QPushButton()
+        self.btn_close_alert.setObjectName("IconBtn")
+        self.btn_close_alert.setFixedSize(24, 24)
+        self.btn_close_alert.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_alert.setToolTip("Закрыть уведомление")
+        self.btn_close_alert.clicked.connect(lambda: self.alert_frame.setVisible(False))
         a_lay.addWidget(self.lbl_alert, 1)
-        a_lay.addWidget(btn_close_alert)
+        a_lay.addWidget(self.btn_close_alert)
         main_lay.addWidget(self.alert_frame)
 
         # Pages Stack (0 = Modern Home / Start Page, 1 = Sidebar Scanning Session)
@@ -224,9 +226,31 @@ class InverScanWindow(
         if self.lbl_alert.text() == msg:
             self.alert_frame.setVisible(False)
 
+    def _adapt_status_color(self, color: str) -> str:
+        if not getattr(self, "_dark_mode", False):
+            return color
+        dark_map = {
+            "#334155": "#CBD5E1",
+            "#475569": "#CBD5E1",
+            "#555555": "#CBD5E1",
+            "#64748B": "#94A3B8",
+            "#15803D": "#4ADE80",
+            "#107C41": "#4ADE80",
+            "#1D4ED8": "#38BDF8",
+            "#005A9E": "#38BDF8",
+            "#0284C7": "#38BDF8",
+            "#B91C1C": "#F87171",
+            "#DC2626": "#F87171",
+            "#92400E": "#FBBF24",
+            "#B45309": "#FBBF24",
+        }
+        return dark_map.get(color.upper(), color)
+
     def _set_scan_status(self, msg: str, color: str = "#334155") -> None:
+        self._last_scan_status_color = color
+        eff_col = self._adapt_status_color(color)
         self.lbl_scan_status.setText(msg)
-        self.lbl_scan_status.setStyleSheet(f"color: {color}; font-size: 8.5pt; font-weight: 600;")
+        self.lbl_scan_status.setStyleSheet(f"color: {eff_col}; font-size: 8.5pt; font-weight: 600; background: transparent;")
         if hasattr(self, "lbl_win_status"):
             self.lbl_win_status.setText(msg)
 
@@ -256,12 +280,22 @@ class InverScanWindow(
     def _apply_theme(self, dark: bool) -> None:
         app = QApplication.instance()
         if app is not None:
-            apply_fusion_palette(app, dark)
+            apply_fusion_palette(app, dark, accent_mode="child")
             app.setStyleSheet(DARK_QSS if dark else APP_QSS)
         self.scan_model.set_dark_mode(dark)
         self.table_view.filter_header.set_dark_mode(dark)
         self.live_banner.set_dark_mode(dark)
+        if hasattr(self, "date_edit") and hasattr(self.date_edit, "set_dark_mode"):
+            self.date_edit.set_dark_mode(dark)
+        if hasattr(self, "btn_close_alert"):
+            self.btn_close_alert.setIcon(make_icon("x_close", "#CBD5E1" if dark else "#475569", 13))
+        if hasattr(self, "lbl_scan_status"):
+            col = getattr(self, "_last_scan_status_color", "#334155")
+            eff = self._adapt_status_color(col)
+            self.lbl_scan_status.setStyleSheet(f"color: {eff}; font-size: 8.5pt; font-weight: 600; background: transparent;")
         self._refresh_sidebar_icons()
+        if hasattr(self, "_refresh_home_icons"):
+            self._refresh_home_icons()
         self._update_live_banner(animate=False)
 
     def activate_from_second_instance(self) -> None:

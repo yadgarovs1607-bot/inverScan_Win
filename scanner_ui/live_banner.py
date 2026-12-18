@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from scanner_ui.constants import fmt_qty
+from ui_icons import make_icon
 
 
 def compute_live_streak(items: List[dict]) -> Tuple[Optional[dict], float]:
@@ -77,7 +78,7 @@ class LiveScanBanner(QFrame):
         txt_col.addWidget(self.lbl_sub)
 
         # Right: subtle Ctrl+Z button + crisp bold streak counter
-        self.btn_undo = QPushButton("↶ Ctrl+Z")
+        self.btn_undo = QPushButton(" Ctrl+Z")
         self.btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_undo.setToolTip("Отменить последнее действие (Ctrl+Z)")
         self.btn_undo.setFixedHeight(32)
@@ -142,12 +143,20 @@ class LiveScanBanner(QFrame):
             self._current_bg = val
             self._apply_frame_style(val.name())
 
+    def _refresh_undo_icon(self) -> None:
+        if self.btn_undo.isEnabled():
+            col = "#E5E7EB" if self._dark_mode else "#1F2937"
+        else:
+            col = "#6B7280" if self._dark_mode else "#9CA3AF"
+        self.btn_undo.setIcon(make_icon("undo", col, 14))
+
     def set_undo_enabled(self, enabled: bool, count: int = 0) -> None:
         self.btn_undo.setEnabled(enabled)
         if enabled and count > 0:
-            self.btn_undo.setText(f"↶ Ctrl+Z ({count})")
+            self.btn_undo.setText(f" Ctrl+Z ({count})")
         else:
-            self.btn_undo.setText("↶ Ctrl+Z")
+            self.btn_undo.setText(" Ctrl+Z")
+        self._refresh_undo_icon()
 
     def set_dark_mode(self, dark: bool) -> None:
         self._dark_mode = bool(dark)
@@ -155,14 +164,14 @@ class LiveScanBanner(QFrame):
             self.btn_undo.setStyleSheet(
                 '''
                 QPushButton {
-                    background: #333337; color: #E5E7EB; border: 1px solid #4D4D52;
-                    border-radius: 2px; padding: 0 10px; font-size: 8.5pt; font-weight: 600;
+                    background: #282D37; color: #E5E7EB; border: 1px solid #3D4556;
+                    border-radius: 3px; padding: 0 10px; font-size: 8.5pt; font-weight: 600;
                 }
                 QPushButton:hover:enabled {
-                    background: #3E3E42; border-color: #0E639C; color: #FFFFFF;
+                    background: #323946; border-color: #0EA5E9; color: #FFFFFF;
                 }
                 QPushButton:disabled {
-                    color: #6B7280; border-color: #333337; background: #252526;
+                    color: #6B7280; border-color: #2C323E; background: #1F232B;
                 }
                 '''
             )
@@ -170,17 +179,18 @@ class LiveScanBanner(QFrame):
             self.btn_undo.setStyleSheet(
                 '''
                 QPushButton {
-                    background: #E1E1E1; color: #1F1F1F; border: 1px solid #ADADAD;
-                    border-radius: 2px; padding: 0 10px; font-size: 8.5pt; font-weight: 600;
+                    background: #FFFFFF; color: #1F2937; border: 1px solid #CBD5E1;
+                    border-radius: 3px; padding: 0 10px; font-size: 8.5pt; font-weight: 600;
                 }
                 QPushButton:hover:enabled {
-                    background: #E5F1FB; border-color: #0078D7; color: #005A9E;
+                    background: #F0F9FF; border-color: #0284C7; color: #0C233A;
                 }
                 QPushButton:disabled {
-                    color: #9A9A9A; border-color: #CCCCCC; background: #EAEAEA;
+                    color: #9CA3AF; border-color: #E5E7EB; background: #F3F4F6;
                 }
                 '''
             )
+        self._refresh_undo_icon()
 
     def set_idle(self) -> None:
         self._anim.stop()
@@ -197,7 +207,7 @@ class LiveScanBanner(QFrame):
         self.lbl_streak.setVisible(False)
         self._border_hex = "#334155" if self._dark_mode else "#E2E8F0"
         self._accent_hex = "#475569" if self._dark_mode else "#CBD5E1"
-        self._apply_frame_style("#252526" if self._dark_mode else "#FFFFFF")
+        self._apply_frame_style("#1F232B" if self._dark_mode else "#FFFFFF")
 
     def show_scan(
         self,
@@ -245,7 +255,7 @@ class LiveScanBanner(QFrame):
             self._accent_hex = "#22C55E" if dm else "#16A34A"
             self._border_hex = "#334155" if dm else "#E2E8F0"
             flash_col = QColor("#166534") if dm else QColor("#86EFAC")
-            rest_col = QColor("#252526") if dm else QColor("#FFFFFF")
+            rest_col = QColor("#1F232B") if dm else QColor("#FFFFFF")
             title_col = "#F1F5F9" if dm else "#0F172A"
             sub_col = "#94A3B8" if dm else "#475569"
             badge_bg = "#064E3B" if dm else "#ECFDF5"
